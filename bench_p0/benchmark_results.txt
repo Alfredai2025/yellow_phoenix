@@ -1,0 +1,213 @@
+=== benchmark_itq_hash.py ===
+============================================================
+YELLOW PHOENIX -- ITQ Hash Generation
+============================================================
+Batch     1 | Total:    10.9 us | Per-query:  10.914 us | QPS:     91,627
+Batch    10 | Total:    36.3 us | Per-query:   3.631 us | QPS:    275,372
+Batch   100 | Total:   144.1 us | Per-query:   1.441 us | QPS:    694,057
+Batch  1000 | Total:  1083.1 us | Per-query:   1.083 us | QPS:    923,254
+Batch 10000 | Total: 11711.8 us | Per-query:   1.171 us | QPS:    853,838
+
+============================================================
+
+=== benchmark_prefix_filter.py ===
+============================================================
+YELLOW PHOENIX -- Dynamic Prefix Filter
+============================================================
+
+1000000 docs | 644821 unique buckets | 1000 queries | top-5%% filter
+
+P50: 3189.4 us | P99: 4071.5 us | Mean: 3086.7 us
+Recall: 100.0% (target: 98-99.8%)
+Candidates: ~32,241 per query
+
+============================================================
+
+=== benchmark_hash_direct.py ===
+=== benchmark_hash_direct.py ===
+============================================================
+YELLOW PHOENIX -- Path A: Direct Hash Lookup
+============================================================
+Traceback (most recent call last):
+  File "/Users/mac/yellow_phoenix/bench_p0/benchmark_hash_direct.py", line 37, in <module>
+    Q = np.packbits((q_emb @ R >= 0).astype(np.uint8), axis=1).view(np.uint64)
+        ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+numpy.exceptions.AxisError: axis 1 is out of bounds for array of dimension 1
+
+=== benchmark_hash_direct.py ===
+============================================================
+YELLOW PHOENIX -- Path A: Direct Hash Lookup
+============================================================
+
+   100,000 docs | Build:  0.28s | P50:  0.250 us | P99:  0.500 us | Mean:  0.264 us | QPS:  3,791,765
+
+ 1,000,000 docs | Build:  3.90s | P50:  0.375 us | P99:  0.667 us | Mean:  0.403 us | QPS:  2,482,454
+
+10,000,000 docs | Build: 35.06s | P50:  0.542 us | P99:  0.792 us | Mean:  1.665 us | QPS:    600,582
+
+20,000,000 docs | Build: 83.94s | P50:  0.500 us | P99:  0.750 us | Mean:  0.729 us | QPS:  1,371,824
+
+============================================================
+
+=== benchmark_flat_array.py ===
+============================================================
+YELLOW PHOENIX -- Flat Array: Sequential O(1)
+============================================================
+Traceback (most recent call last):
+  File "/Users/mac/yellow_phoenix/bench_p0/benchmark_flat_array.py", line 17, in <module>
+    hashes = np.random.randint(0, 2**HASH_BITS, size=N_DOCS, dtype=np.uint64)
+  File "numpy/random/mtrand.pyx", line 807, in numpy.random.mtrand.RandomState.randint
+  File "numpy/random/_bounded_integers.pyx", line 877, in numpy.random._bounded_integers._rand_uint64
+ValueError: high is out of bounds for uint64
+
+=== benchmark_flat_array.py ===
+============================================================
+YELLOW PHOENIX -- Flat Array: Sequential O(1)
+============================================================
+
+ 1,000,000 docs | Build: 0.000s | P50:  0.167 us | P99:  0.375 us | Mean:  0.205 us | QPS:  4,868,443
+
+10,000,000 docs | Build: 0.000s | P50:  0.250 us | P99:  3.334 us | Mean:  0.645 us | QPS:  1,551,425
+
+100,000,000 docs | Build: 0.000s | P50:  0.959 us | P99:  3.375 us | Mean:  1.050 us | QPS:    952,210
+
+200,000,000 docs | Build: 0.000s | P50:  2.209 us | P99:  6.792 us | Mean:  2.059 us | QPS:    485,647
+
+============================================================
+
+=== benchmark_ism.py ===
+============================================================
+YELLOW PHOENIX -- ISM: Inverted Slot Map
+============================================================
+Traceback (most recent call last):
+  File "/Users/mac/yellow_phoenix/bench_p0/benchmark_ism.py", line 18, in <module>
+    hashes = np.random.randint(0, 2**HASH_BITS, size=N_DOCS, dtype=np.uint64)
+  File "numpy/random/mtrand.pyx", line 807, in numpy.random.mtrand.RandomState.randint
+  File "numpy/random/_bounded_integers.pyx", line 877, in numpy.random._bounded_integers._rand_uint64
+ValueError: high is out of bounds for uint64
+
+=== benchmark_ism.py ===
+============================================================
+YELLOW PHOENIX -- ISM: Inverted Slot Map
+============================================================
+Traceback (most recent call last):
+  File "/Users/mac/yellow_phoenix/bench_p0/benchmark_ism.py", line 27, in <module>
+    q_hashes = np.random.randint(0, 2**HASH_BITS, size=N_QUERIES, dtype=np.uint64)
+  File "numpy/random/mtrand.pyx", line 807, in numpy.random.mtrand.RandomState.randint
+  File "numpy/random/_bounded_integers.pyx", line 877, in numpy.random._bounded_integers._rand_uint64
+ValueError: high is out of bounds for uint64
+
+=== benchmark_ism.py ===
+============================================================
+YELLOW PHOENIX -- ISM: Inverted Slot Map
+============================================================
+
+ 1,000,000 docs | Build:   0.6s | P50:  0.375 us | P99:  1.208 us | Mean:  0.422 us | QPS:  2,368,790
+
+10,000,000 docs | Build:   3.3s | P50:  0.417 us | P99:  1.292 us | Mean:  0.504 us | QPS:  1,982,873
+
+100,000,000 docs | Build:  29.4s | P50:  0.458 us | P99:  1.583 us | Mean:  0.667 us | QPS:  1,500,046
+
+200,000,000 docs | Build:  67.1s | P50:  0.417 us | P99: 25.085 us | Mean:  2.020 us | QPS:    494,973
+
+============================================================
+
+=== benchmark_hnsw_build.py ===
+=== benchmark_hnsw_build.py ===
+=== benchmark_hnsw_build.py ===
+=== soak_test.py ===
+=== benchmark_minilm_encode.py ===
+'timed out' thrown while requesting HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/adapter_config.json
+Retrying in 1s [Retry 1/5].
+'timed out' thrown while requesting HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/adapter_config.json
+Retrying in 2s [Retry 2/5].
+'timed out' thrown while requesting HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/adapter_config.json
+Retrying in 4s [Retry 3/5].
+=== benchmark_hnsw_build.py ===
+============================================================
+YELLOW PHOENIX -- HNSW Index Build
+============================================================
+=== benchmark_minilm_encode.py ===
+=== soak_test.py ===
+============================================================
+YELLOW PHOENIX -- Soak Test
+Duration: 5 minutes
+============================================================
+
+Running soak...
+============================================================
+YELLOW PHOENIX -- MiniLM Embedding Generation
+============================================================
+
+Loading model: all-MiniLM-L6-v2...
+
+   100,000 docs | Build:   14.7s | Index:  168.5 MB | Per-doc: 1684.66 bytes
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 44707.99it/s]
+Loaded in 3.3s
+Batch  1 | Time:   14.1 ms | QPS:      71
+Batch  4 | Time:   17.1 ms | QPS:     234
+Batch  8 | Time:   17.5 ms | QPS:     458
+Batch 16 | Time:   19.8 ms | QPS:     807
+Batch 32 | Time:   22.8 ms | QPS:    1404
+Batch 64 | Time:   39.4 ms | QPS:    1624
+
+============================================================
+
+      59s | Polls:    60 | Actuations:   5 | Errors:  0
+
+   500,000 docs | Build:   83.3s | Index:  842.3 MB | Per-doc: 1684.51 bytes
+     119s | Polls:   120 | Actuations:   8 | Errors:  0
+     180s | Polls:   180 | Actuations:  15 | Errors:  0
+     240s | Polls:   240 | Actuations:  19 | Errors:  0
+
+ 1,000,000 docs | Build:  173.1s | Index: 1684.5 MB | Per-doc: 1684.52 bytes
+
+============================================================
+
+
+============================================================
+SOAK COMPLETE
+============================================================
+Duration:      300.5s (0.08 hours)
+Total polls:   299
+Actuations:    26
+Errors:        0
+Uptime:        100.0%
+============================================================
+
+=== benchmark_hnsw_rerank.py ===
+============================================================
+YELLOW PHOENIX -- Path B: HNSW + Cosine Re-rank
+============================================================
+
+Building HNSW index for 100,000 docs...
+  Build: 14.3s
+   100,000 docs | Build:  14.3s | P50:  490.6 us | P99:  682.5 us | Mean:  500.4 us
+
+Building HNSW index for 1,000,000 docs...
+  Build: 175.3s
+ 1,000,000 docs | Build: 175.3s | P50:  656.5 us | P99: 1017.7 us | Mean:  675.7 us
+
+============================================================
+
+=== benchmark_head_to_head.py ===
+============================================================
+YELLOW PHOENIX -- Head-to-Head: YP vs FAISS
+============================================================
+
+[1] YP Direct Hash (O(1))...
+  P50:  0.500 us | P99:  2.501 us | QPS:  1,947,279
+
+[2] FAISS Flat (exact, O(n))...
+  P50: 13490.3 us | P99: 14650.6 us | QPS:         74
+
+[3] FAISS HNSW (approximate, O(log n))...
+  P50:  335.1 us | P99:  474.5 us | QPS:      2,903
+
+============================================================
+SPEEDUP SUMMARY (YP Direct vs FAISS)
+============================================================
+YP vs FAISS Flat:   26981x
+YP vs FAISS HNSW:     670x
+============================================================
+

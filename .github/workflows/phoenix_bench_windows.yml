@@ -1,0 +1,41 @@
+name: Build Phoenix Bench Windows v2
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [phoenix-bench-windows-v2]
+    paths:
+      - 'phoenix_bench_windows/**'
+      - '.github/workflows/phoenix_bench_windows.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            phoenix_bench_windows/target/
+          key: ${{ runner.os }}-cargo-phoenix-bench-windows-${{ hashFiles('phoenix_bench_windows/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-phoenix-bench-windows-
+
+      - name: Build phoenix_bench_windows (Windows)
+        working-directory: phoenix_bench_windows
+        run: cargo build --release
+
+      - name: Upload Windows binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-bench-windows-v2
+          path: phoenix_bench_windows/target/release/phoenix_bench_windows.exe

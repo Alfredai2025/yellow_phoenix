@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- PREPARED, NOT LOADED. Load only on explicit user ruling.
+     Self-questioning meal: daily, gated (lid + disk floor inside the script). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.yellowphoenix.selfquestion</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/mac/yellow_phoenix/.venv/bin/python</string>
+    <string>/Users/mac/yellow_phoenix/scripts/self_question.py</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/mac/yellow_phoenix</string>
+  <key>StartInterval</key>
+  <integer>86400</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/mac/yellow_phoenix/logs/self_question.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/mac/yellow_phoenix/logs/self_question.err</string>
+</dict>
+</plist>

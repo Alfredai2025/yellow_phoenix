@@ -1,0 +1,17 @@
+[package]
+name = "phoenix_bench_windows"
+version = "2.0.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.24"
+egui = "0.24"
+sysinfo = "0.29"
+chrono = "0.4"
+fastrand = "2.0"
+memmap2 = "0.9"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

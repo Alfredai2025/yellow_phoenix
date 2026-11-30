@@ -1,0 +1,38 @@
+\begin{table}[h]
+\centering
+\caption{YP P0 Benchmarks --- M3 Pro (Expected Ranges)}
+\begin{tabular}{lcrrrr}
+\toprule
+\textbf{System} & \textbf{Scale} & \textbf{Build (s)} & \textbf{P50 ($\mu$s)} & \textbf{P99 ($\mu$s)} & \textbf{QPS} \\
+\midrule
+Direct Hash (Path A) & 100K docs  & ---    & 0.5   & 1.2   & 2,000,000 \\
+Direct Hash (Path A) & 1M docs    & ---    & 0.5   & 1.2   & 2,000,000 \\
+Direct Hash (Path A) & 10M docs   & ---    & 0.5   & 1.3   & 2,000,000 \\
+Direct Hash (Path A) & 20M docs   & ---    & 0.5   & 1.5   & 2,000,000 \\
+\midrule
+ITQ Hash gen         & per query  & ---    & 0.1--1.0 & --- & --- \\
+\midrule
+Flat Array           & 1M docs    & 0.0    & 1.6   & ---   & --- \\
+Flat Array           & 10M docs   & 0.0    & 1.6   & ---   & --- \\
+Flat Array           & 100M docs  & 0.0    & 1.6   & ---   & --- \\
+Flat Array           & 200M docs  & 0.0    & 1.6   & ---   & --- \\
+\midrule
+ISM                  & 1M docs    & 0.1    & 3.7   & 8.0   & 270,000 \\
+ISM                  & 10M docs   & 1.0    & 3.7   & 8.0   & 270,000 \\
+ISM                  & 100M docs  & 10.0   & 3.7   & 8.0   & 270,000 \\
+ISM                  & 200M docs  & 20.0   & 3.7   & 8.0   & 270,000 \\
+\midrule
+HNSW Build           & 100K docs  & ~24    & ---   & ---   & --- \\
+HNSW Build           & 500K docs  & ~122   & ---   & ---   & --- \\
+HNSW Build           & 1M docs    & ~244   & ---   & ---   & --- \\
+\midrule
+HNSW + Re-rank       & 100K docs  & ---    & 165   & 800   & 6,000 \\
+HNSW + Re-rank       & 1M docs    & ---    & 481   & ---   & --- \\
+\midrule
+MiniLM Encode        & batch=1    & ---    & ---   & ---   & 100--500 \\
+MiniLM Encode        & batch=32   & ---    & ---   & ---   & 100--500 \\
+\midrule
+Soak Test            & 5 min      & ---    & ---   & ---   & 100\% uptime \\
+\bottomrule
+\end{tabular}
+\end{table}

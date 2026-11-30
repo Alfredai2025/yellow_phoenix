@@ -1,0 +1,739 @@
+"""
+🧠 Yellow Phoenix Autonomic Agent
+Core SIE loop: Sense → Correlate → Decide → Execute → Memory
+With Immune System: Reflex + Predictive Preemption + Disk Pressure
+"""
+import os
+import gc
+import json
+import time
+import signal
+import logging
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Any
+
+from yp_autonomic.memory import AutonomicMemory, AutonomicEvent
+from yp_autonomic.cortex.decision import RuleBasedCortex
+from yp_autonomic.cortex.correlation import CrossCorrelationEngine
+from yp_autonomic.governor import SafetyGovernor
+from yp_autonomic.meta_review import meta_review_decision, grade_action
+from yp_autonomic.holographic_memory import HolographicMemory
+from yp_autonomic.cortex.court import Court, Verdict
+from yp_autonomic.cortex.causal import DynamicCausalEngine
+from yp_autonomic.sandbox import SelfModificationSandbox
+from yp_autonomic.immune import ReflexArc, PredictivePreemption, DiskPressureImmunity
+from yp_autonomic.immune.predictive_preemption import CausalPredictivePreemption
+from yp_autonomic.sensors import Sensor
+from yp_autonomic.sensors.event_driven import EventDrivenSensor
+from yp_autonomic.actuators import Actuator
+from yp_autonomic.enterprise_soak import EnterpriseSoakController
+
+logger = logging.getLogger("yp.autonomic.agent")
+
+BASE_DIR = Path(os.getenv("YP_BASE_DIR", "/Users/mac/yellow_phoenix"))
+PID_FILE = BASE_DIR / ".pid_yp_autonomic"
+
+
+class AutonomicAgent:
+    """Main autonomic orchestrator. 10-second tick loop with immune system."""
+
+    _SEVERITY_CAP = {"CRITICAL": 100, "HIGH": 50, "MEDIUM": 25, "LOW": 10}
+    _SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    _MAX_TOTAL_FINDINGS_PER_SENSOR = 30
+    _STARTUP_STAGGER_SECONDS = 60
+
+    def __init__(self, sensors: List[Sensor] = None, actuators: Dict[str, Actuator] = None):
+        self.memory = AutonomicMemory()
+        self.cortex = RuleBasedCortex(self.memory)
+        self.correlation_engine = CrossCorrelationEngine(self.memory)
+        self.governor = SafetyGovernor(self.memory)
+
+        # Immune system
+        self._reflex_arc = ReflexArc()
+        self._predictive_preemption = PredictivePreemption()
+        self._disk_pressure = DiskPressureImmunity()
+
+        self.sensors = sensors or []
+        self.actuators = actuators or {}
+        self.enterprise = EnterpriseSoakController(self)
+        self.holographic_memory = HolographicMemory()
+        self.sandbox = SelfModificationSandbox(project_root=str(BASE_DIR))
+        self.event_sensors: list = []
+        self.court = Court(self.enterprise)
+        self.causal = DynamicCausalEngine()
+        self.predictor = CausalPredictivePreemption(self.causal, self.enterprise)
+
+        self._last_sensor_run: Dict[str, float] = {}
+        self._shutdown_event = threading.Event()
+        self.running = False
+        self._cycle_count = 0
+        self._boot_time = 0.0
+
+        self._sleep_multiplier = 1.0
+        self._skip_sensor_cycles = 0
+        self._disabled_sensors: set = set()
+        self._original_intervals: Dict[str, int] = {}
+
+        self._write_pid()
+
+    def _write_pid(self):
+        try:
+            PID_FILE.write_text(str(os.getpid()))
+        except Exception as e:
+            logger.warning(f"Could not write PID file: {e}")
+
+    def _remove_pid(self):
+        try:
+            PID_FILE.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    def _apply_reflex_state(self):
+        """Read and apply reflex state from immune system."""
+        state = self._reflex_arc.read_and_clear()
+        if not state:
+            return
+        actions = state.get("actions", {})
+        reflex_name = state.get("reflex", "unknown")
+
+        skip = actions.get("skip_cycles", 0)
+        if skip > 0:
+            self._skip_sensor_cycles = skip
+            logger.warning(f"Reflex '{reflex_name}': skipping {skip} sensor cycles")
+
+        multiplier = actions.get("sleep_multiplier", 1.0)
+        if multiplier > 1.0:
+            self._sleep_multiplier = multiplier
+            logger.warning(f"Reflex '{reflex_name}': sleep multiplier = {multiplier}x")
+
+        for sensor_name in actions.get("disable_sensors", []):
+            self._disable_sensor(sensor_name)
+
+        if actions.get("force_gc"):
+            gc.collect()
+            logger.info("Reflex: forced garbage collection")
+
+    def _apply_preemption_state(self):
+        """Read and apply predictive preemption state."""
+        state = self._predictive_preemption.read_and_clear()
+        if not state:
+            return
+        actions = state.get("actions", {})
+        level = state.get("level", "light")
+
+        multiplier = actions.get("extend_sensor_interval_multiplier", 1.0)
+        if multiplier > 1.0:
+            for sensor in self.sensors:
+                if sensor.name not in self._original_intervals:
+                    self._original_intervals[sensor.name] = sensor.interval_seconds
+                sensor.interval_seconds = int(self._original_intervals[sensor.name] * multiplier)
+            logger.warning(f"🔮 PredictivePreemption [{level}]: sensor intervals x{multiplier}")
+
+    def _disable_sensor(self, sensor_name: str):
+        self._disabled_sensors.add(sensor_name)
+        for sensor in self.sensors:
+            if sensor.name == sensor_name:
+                if sensor.name not in self._original_intervals:
+                    self._original_intervals[sensor.name] = sensor.interval_seconds
+                sensor.interval_seconds = 86400
+                logger.warning(f"Reflex: disabled sensor '{sensor_name}'")
+
+    def _restore_sensor_intervals(self):
+        """Restore original intervals when reflex/preemption clears."""
+        for sensor in self.sensors:
+            if sensor.name in self._original_intervals and sensor.name not in self._disabled_sensors:
+                sensor.interval_seconds = self._original_intervals[sensor.name]
+
+    def _sensor_cycle(self):
+        now = time.time()
+
+        # Update causal link scores from recent events before this cycle's decisions
+        if hasattr(self, "causal") and self.causal:
+            self.causal.update()
+
+        # Query-aware throttling: skip non-critical sensors under load
+        throttle_config = BASE_DIR / "data" / "soak_throttle.json"
+        throttled_sensors = set()
+        if throttle_config.exists():
+            try:
+                cfg = json.loads(throttle_config.read_text())
+                window = cfg.get("window_seconds", 60)
+                if now - cfg.get("throttled_at", 0) < window:
+                    throttled_sensors = set(cfg.get("intervals", {}).keys())
+                    logger.debug(f"Soak throttled, skipping: {throttled_sensors}")
+            except Exception:
+                pass
+
+        # ── PHASE 1: PREDICTIVE PREEMPTION ──
+        try:
+            for sensor in self.sensors:
+                try:
+                    raw = sensor.sense()
+                    if isinstance(raw, list):
+                        for r in raw:
+                            self.predictor.ingest(sensor.name, r)
+                    elif isinstance(raw, dict):
+                        self.predictor.ingest(sensor.name, raw)
+                except Exception:
+                    pass
+
+            if hasattr(self, "predictor") and self.predictor:
+                for p in self.predictor.predict():
+                    logger.info(f"[PREEMPT] {p['reason']} -> {p['type']} on {p['target']}")
+                    from yp_autonomic.cortex.decision import Decision
+                    dummy = Decision(
+                        event_id=0,
+                        action_type=p["type"],
+                        target=p["target"],
+                        approved_by="auto",
+                        auto_execute=True,
+                        context={
+                            "severity": p["reading"].get("severity", "HIGH"),
+                            "confidence": p["confidence"],
+                            "rag_context": "",
+                            "sensor": p["source_sensor"],
+                            "causal_chain": self.causal.chain(p["source_sensor"]) if hasattr(self, "causal") and self.causal else [],
+                        },
+                        validation_passed=False,
+                        causal_chain=[],
+                    )
+                    if hasattr(self, "court") and self.court:
+                        verdict = self.court.validate(dummy)
+                        if not verdict.passed:
+                            logger.info(f"[PREEMPT] Court blocked: {verdict.reason}")
+                            continue
+                    actuator = self.actuators.get(p["target"])
+                    if actuator:
+                        try:
+                            res = actuator.execute(p["target"], {
+                                "action_type": p["type"],
+                                "reason": p["reason"],
+                                "confidence": p["confidence"],
+                                "preemptive": True,
+                            })
+                            self.predictor.record(p, res.get("success", False))
+                        except Exception as e:
+                            logger.warning(f"[PREEMPT] Actuator error: {e}")
+                            self.predictor.record(p, False)
+                    else:
+                        logger.warning(f"[PREEMPT] No actuator for {p['target']}")
+        except Exception as e:
+            logger.warning(f"Predictive preemption error: {e}")
+
+        for sensor in self.sensors:
+            if not self._should_run_sensor(sensor.name):
+                continue
+            if sensor.name in self._disabled_sensors:
+                continue
+            if sensor.name in throttled_sensors:
+                continue
+            last = self._last_sensor_run.get(sensor.name, 0)
+            if now - last >= sensor.interval_seconds:
+                self._last_sensor_run[sensor.name] = now
+                t0 = time.time()
+                try:
+                    self._run_sensor(sensor)
+                    cost_ms = (time.time() - t0) * 1000
+                    # Record run stats for enterprise scoring
+                    self.enterprise.sensor_gate(sensor.name, cost_ms, found=False)
+                except Exception:
+                    self.enterprise.record_sensor_failure(sensor.name)
+                    raise
+
+    def _run_sensor(self, sensor: Sensor):
+        logger.debug(f"Running sensor: {sensor.name}")
+        try:
+            findings = sensor.sense()
+        except Exception as e:
+            logger.error(f"Sensor {sensor.name} failed: {e}")
+            return
+
+        # Feed into predictive preemption
+        self._predictive_preemption.record_sensor_findings(sensor.name, len(findings))
+
+        current_types = {f.get("type", "") for f in (findings or [])}
+        if not findings:
+            resolved = self.memory.resolve_cleared_sensor_events(sensor.name, set())
+            if resolved:
+                logger.info(f"Sensor '{sensor.name}': {resolved} issue(s) cleared")
+            return
+
+        resolved = self.memory.resolve_cleared_sensor_events(sensor.name, current_types)
+        if resolved:
+            logger.info(f"Sensor '{sensor.name}': {resolved} issue(s) cleared")
+
+        resolved = self.memory.resolve_severity_changed_events(sensor.name, findings)
+        if resolved:
+            logger.info(f"Sensor '{sensor.name}': {resolved} issue(s) severity-changed")
+
+        total = len(findings)
+
+        if total > self._MAX_TOTAL_FINDINGS_PER_SENSOR:
+            logger.warning(f"Sensor '{sensor.name}' emitted {total} findings — capped to {self._MAX_TOTAL_FINDINGS_PER_SENSOR}")
+            findings.sort(key=lambda f: self._SEVERITY_ORDER.get(f.get("severity", "LOW"), 4))
+            findings = findings[:self._MAX_TOTAL_FINDINGS_PER_SENSOR]
+            total = len(findings)
+            trunc_key = f"_trunc_count:{sensor.name}"
+            trunc_count = getattr(self, trunc_key, 0) + 1
+            setattr(self, trunc_key, trunc_count)
+            if trunc_count >= 3:
+                sensor.interval_seconds = min(sensor.interval_seconds * 2, 3600)
+                logger.warning(f"Sensor '{sensor.name}' flooded {trunc_count}x — interval now {sensor.interval_seconds}s")
+                setattr(self, trunc_key, 0)
+        else:
+            setattr(self, f"_trunc_count:{sensor.name}", 0)
+
+        by_sev = {}
+        for f in findings:
+            by_sev.setdefault(f.get("severity", "LOW"), []).append(f)
+        throttled = []
+        dropped = {}
+        for sev in sorted(by_sev, key=lambda s: self._SEVERITY_ORDER.get(s, 4)):
+            cap = self._SEVERITY_CAP.get(sev)
+            batch = by_sev[sev]
+            if cap is not None and len(batch) > cap:
+                dropped[sev] = len(batch) - cap
+                throttled.extend(batch[:cap])
+            else:
+                throttled.extend(batch)
+        if dropped:
+            logger.warning(f"Sensor '{sensor.name}' throttled: dropped {dropped}")
+
+        for finding in throttled:
+            finding["sensor"] = sensor.name
+            finding = self.holographic_memory.enrich(finding)
+            if hasattr(self, "causal") and self.causal:
+                finding["causal_chain"] = self.causal.chain(finding.get("sensor", "unknown"))
+                if finding["causal_chain"]:
+                    logger.info(f"  🔗 causal chain for {finding.get('sensor', 'unknown')}: {' → '.join(finding['causal_chain'])}")
+            event = AutonomicEvent(
+                sensor=sensor.name,
+                severity=finding.get("severity", "LOW"),
+                category=finding.get("category", "unknown"),
+                finding=finding,
+            )
+            event_id = self.memory.record_event(event)
+            if hasattr(self, "causal") and self.causal:
+                self.causal.ingest(event.to_dict())
+
+            correlations = self.correlation_engine.analyze(finding, event_id)
+            if correlations:
+                enriched = self.correlation_engine.apply_correlation(finding, correlations)
+                best = max(correlations, key=lambda c: c.confidence)
+                logger.info(f"  🔗 Correlation: {best.correlation_type} (conf={best.confidence:.0%})")
+                finding = enriched
+
+            decision = self.cortex.decide(event_id, finding)
+
+            logger.info(
+                f"  [{finding.get('severity')}] {finding.get('type')} → "
+                f"action={decision.action_type} approved_by={decision.approved_by} auto_exec={decision.auto_execute}"
+            )
+
+            if decision.auto_execute and decision.approved_by in ("auto", "operator"):
+                self._execute_decision(decision)
+            elif decision.approved_by in ("human", "admin", "denied"):
+                logger.warning(f"  ⚠️ ESCALATED: {decision.reasoning}")
+
+        self._emergency_check(throttled)
+
+    def _emergency_check(self, findings: List[Dict]):
+        criticals = [f for f in findings if f.get("severity") == "CRITICAL"]
+        if len(criticals) >= 3:
+            sensors = {f.get("sensor") for f in criticals}
+            if len(sensors) >= 2:
+                logger.critical("🚨 EMERGENCY: Multiple critical findings detected!")
+                try:
+                    if "process" in self.actuators:
+                        self.actuators["process"].execute("halt_ingestion", {"action_type": "halt_ingestion"})
+                except Exception as e:
+                    logger.error(f"Emergency halt failed: {e}")
+
+    def _execute_decision(self, decision):
+        action_type = decision.action_type
+        target = decision.target
+
+        finding = decision.context if hasattr(decision, "context") else {}
+        gov = self.governor.govern_decision(action_type, target, finding)
+        if gov.verdict == "veto":
+            logger.warning(f"🔮 Governor VETOED {action_type} on {target}: {gov.reasoning}")
+            self.memory.record_action(decision.event_id, action_type, target, "denied", False, f"Governor veto: {gov.reasoning}")
+            return
+        elif gov.verdict == "escalate":
+            logger.warning(f"🔮 Governor ESCALATED {action_type} on {target}: {gov.reasoning}")
+            self.memory.record_action(decision.event_id, action_type, target, "human", False, f"Governor escalation: {gov.reasoning}")
+            return
+
+        if action_type not in ("none", "notify"):
+            allowed, review = meta_review_decision(action_type, target, decision.reasoning)
+            if not allowed:
+                self.memory.record_action(decision.event_id, action_type, target, "denied", False, "Blocked by meta-review")
+                return
+            if review.get("findings"):
+                decision.context = dict(decision.context)
+                decision.context["meta_review"] = review
+
+        ACTION_TO_ACTUATOR = {
+            "kill": "process",
+            "restart": "process",
+            "clean": "process",
+            "halt_ingestion": "process",
+            "notify": "notify",
+            "rebuild_hnsw": "rebuild_hnsw",
+            "throttle": "throttle",
+            "heal": "database",
+            "consolidate": "database",
+            "retrain_model": "model",
+            "create_experiment": "experiment",
+            "auto_remediate_patch": "process",
+            "auto_rewire": "auto_rewire",
+            "restart_bridge": "process",
+            "repair_schema": "database",
+            "none": None,
+        }
+
+        actuator_key = ACTION_TO_ACTUATOR.get(action_type)
+        if actuator_key is None:
+            if action_type != "none":
+                logger.warning(f"No actuator mapping for action_type={action_type}")
+            return
+
+        actuator = self.actuators.get(actuator_key)
+        if not actuator:
+            logger.warning(f"Actuator '{actuator_key}' not found")
+            return
+
+        can_run, cb_reason = self.memory.circuit_breaker.can_execute(action_type, target)
+        if not can_run:
+            logger.warning(f"Circuit breaker blocked {action_type}/{target}: {cb_reason}")
+            self.memory.record_action(decision.event_id, action_type, target, decision.approved_by, False, cb_reason)
+            return
+
+        # ── COURT VALIDATION GATE ──
+        if hasattr(self, 'court') and self.court:
+            verdict = self.court.validate(decision)
+            if not verdict.passed:
+                logger.warning(f"  ⚖ COURT BLOCKED: {verdict.reason}")
+                self.memory.record_action(
+                    decision.event_id, action_type, target, decision.approved_by, False, verdict.reason
+                )
+                return
+
+        result = None
+        exec_error = None
+        try:
+            ctx = dict(decision.context)
+            ctx["action_type"] = action_type
+            result = actuator.execute(target, ctx)
+            success = result.get("success", False)
+            decision.validation_passed = True
+            self.memory.record_action(
+                decision.event_id, action_type, target, decision.approved_by, success,
+                result.get("error", ""),
+            )
+            if success:
+                logger.info(f"  ✓ Actuator {actuator_key} succeeded: {result.get('message', '')}")
+            else:
+                logger.warning(f"  ✗ Actuator {actuator_key} failed: {result.get('error', '')}")
+        except Exception as e:
+            exec_error = e
+            logger.error(f"Actuator {actuator_key} raised exception: {e}")
+            self.memory.record_action(decision.event_id, action_type, target, decision.approved_by, False, str(e))
+
+        # ── FEEDBACK LOOP: grade the action and update sensor scores ──
+        try:
+            fb_result = result if result is not None else {"success": False, "error": str(exec_error) if exec_error else "unknown"}
+            action_for_grade = {
+                "type": action_type,
+                "target": target,
+                "sensor": decision.context.get("sensor", "unknown"),
+            }
+            grade = grade_action(action_for_grade, fb_result)
+            sensor_name = decision.context.get("sensor", "unknown")
+            if hasattr(self, "enterprise") and self.enterprise:
+                self.enterprise.update_sensor_score(sensor_name, grade)
+                if grade in ("D", "F"):
+                    self.enterprise.record_sensor_failure(sensor_name)
+                self.enterprise._audit({
+                    "type": "meta_review_grade",
+                    "sensor": sensor_name,
+                    "grade": grade,
+                    "action": action_type,
+                })
+        except Exception as e:
+            logger.warning(f"[FEEDBACK] Grading error: {e}")
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # INTELLIGENT SOAK — janitor + smart sleep + sensor diet
+    # ═══════════════════════════════════════════════════════════════════════
+
+    def register_event_sensor(self, sensor: EventDrivenSensor):
+        """Register an event-driven sensor that triggers via callback."""
+        sensor.register(self._on_sensor_event)
+        sensor.start()
+        self.event_sensors.append(sensor)
+        logger.info(f"Registered event sensor {sensor.name}")
+
+    def _on_sensor_event(self, sensor_name: str, finding: dict):
+        """Process a finding from an event-driven sensor."""
+        finding["sensor"] = sensor_name
+        if hasattr(self, "holographic_memory") and self.holographic_memory:
+            finding = self.holographic_memory.enrich(finding)
+        if hasattr(self, "causal") and self.causal:
+            finding["causal_chain"] = self.causal.chain(sensor_name)
+        event = AutonomicEvent(
+            sensor=sensor_name,
+            severity=finding.get("severity", "LOW"),
+            category=finding.get("category", "unknown"),
+            finding=finding,
+        )
+        event_id = self.memory.record_event(event)
+        if hasattr(self, "causal") and self.causal:
+            self.causal.ingest({
+                "sensor": sensor_name,
+                "severity": finding.get("severity", "LOW"),
+            })
+        correlations = self.correlation_engine.analyze(finding, event_id)
+        if correlations:
+            for c in correlations:
+                logger.info(f"  -> Correlation: {c}")
+        decision = self.cortex.decide(event_id, finding)
+        self._execute_decision(decision)
+
+    def stop_event_sensors(self):
+        """Gracefully stop all event-driven sensors."""
+        for sensor in getattr(self, "event_sensors", []):
+            sensor.stop()
+
+    def _event_janitor(self):
+        """Archive stale open events so the soak doesn't drown in paper."""
+        try:
+            events = self.memory.get_open_events(limit=200)
+            if not events:
+                return
+            now = time.time()
+            to_archive = []
+            for ev in events:
+                # SQLite stores 'timestamp' as ISO string; convert to epoch.
+                ts_str = ev.get("timestamp", "")
+                try:
+                    created_at = datetime.fromisoformat(ts_str).timestamp()
+                except Exception:
+                    created_at = now
+                age = now - created_at
+                resolved_at_str = ev.get("resolved_at")
+                resolved_at = None
+                if resolved_at_str:
+                    try:
+                        resolved_at = datetime.fromisoformat(resolved_at_str).timestamp()
+                    except Exception:
+                        pass
+                severity = ev.get("severity", "LOW")
+
+                # Bin rules:
+                #  - Resolved longer than 5 minutes ago
+                #  - LOW/MEDIUM older than 30 minutes
+                #  - ANY event older than 1 hour
+                if resolved_at and (now - resolved_at) > 300:
+                    to_archive.append(ev)
+                elif severity in ("LOW", "MEDIUM") and age > 1800:
+                    to_archive.append(ev)
+                elif age > 3600:
+                    to_archive.append(ev)
+
+            # Hard cap: only keep the 50 most urgent open events
+            if len(events) - len(to_archive) > 50:
+                # Re-fetch enough to apply the cap and keep most urgent.
+                all_open = self.memory.get_open_events(limit=1000)
+                all_open.sort(
+                    key=lambda e: (
+                        {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}.get(
+                            e.get("severity", "LOW"), 4
+                        ),
+                        e.get("timestamp", ""),
+                    ),
+                    reverse=True,
+                )
+                to_archive_ids = {e["id"] for e in all_open[50:]}
+                to_archive = [e for e in events if e["id"] in to_archive_ids]
+
+            if not to_archive:
+                return
+
+            archive_file = Path("logs/event_archive.jsonl")
+            archive_file.parent.mkdir(parents=True, exist_ok=True)
+            archived_ids = []
+            with open(archive_file, "a") as af:
+                for ev in to_archive:
+                    ev["archived_at"] = now
+                    af.write(json.dumps(ev) + "\n")
+                    archived_ids.append(ev["id"])
+
+            # Resolve archived events in the DB so they stop being open.
+            self.memory.resolve_event_ids(archived_ids, resolution="janitor")
+            logger.info("[JANITOR] Archived %d old notes", len(to_archive))
+        except Exception as e:
+            logger.warning("[JANITOR] Could not clean desk: %s", e)
+
+    def _smart_sleep(self, elapsed: float) -> float:
+        """Breathe slower when idle, faster when busy."""
+        try:
+            open_count = len(self.memory.get_open_events(limit=100))
+        except Exception:
+            open_count = 0
+
+        if open_count == 0:
+            base = 60.0
+        elif open_count < 5:
+            base = 30.0
+        else:
+            base = 10.0
+
+        return max(2.0, (base - elapsed) * self._sleep_multiplier)
+
+    def _should_run_sensor(self, sensor_name: str) -> bool:
+        """Cheap sensors every cycle; expensive ones every 3rd cycle."""
+        cheap = {"query_load", "database_health", "service_health"}
+        if sensor_name in cheap:
+            return True
+        return self._cycle_count % 3 == 0
+
+    def run(self):
+        self.running = True
+        self._boot_time = time.time()
+        logger.info("=" * 60)
+        logger.info("🧠 YELLOW PHOENIX AUTONOMIC NERVOUS SYSTEM STARTED")
+        logger.info("=" * 60)
+        logger.info(f"Sensors: {', '.join(s.name for s in self.sensors)}")
+        logger.info(f"Actuators: {', '.join(self.actuators.keys())}")
+
+        # Start immune systems
+        self._reflex_arc.start()
+        self._predictive_preemption.start()
+        self._disk_pressure.start()
+
+        while self.running and not self._shutdown_event.is_set():
+            loop_start = time.time()
+
+            # Immune: heartbeat (always run)
+            self._apply_reflex_state()
+            self._apply_preemption_state()
+
+            # Immune: disk pressure check
+            disk_findings = self._disk_pressure.check()
+            for finding in disk_findings:
+                finding["sensor"] = "disk_pressure"
+                event = AutonomicEvent(
+                    sensor="disk_pressure",
+                    severity=finding.get("severity", "LOW"),
+                    category=finding.get("category", "unknown"),
+                    finding=finding,
+                )
+                event_id = self.memory.record_event(event)
+                decision = self.cortex.decide(event_id, finding)
+                if decision.auto_execute:
+                    self._execute_decision(decision)
+
+            if self._skip_sensor_cycles > 0:
+                self._skip_sensor_cycles -= 1
+                logger.info(f"Reflex cooldown: {self._skip_sensor_cycles} cycles remaining")
+                self._shutdown_event.wait(timeout=10 * self._sleep_multiplier)
+                self._cycle_count += 1
+                continue
+
+            try:
+                self.memory.enforce_event_hard_cap()
+                self._event_janitor()
+                self._sensor_cycle()
+            except Exception as e:
+                logger.exception(f"Main loop error: {e}")
+                self._shutdown_event.wait(timeout=5)
+
+            self._cycle_count += 1
+            if self._cycle_count % 10 == 0:
+                self._log_status()
+
+            if self._cycle_count % 8640 == 0:
+                try:
+                    self.memory.run_daily_maintenance()
+                except Exception as e:
+                    logger.warning(f"Daily maintenance failed: {e}")
+
+            if self._cycle_count % 2160 == 0:
+                try:
+                    resolved = self.memory.aggressive_auto_resolve()
+                    if resolved:
+                        logger.info(f"Aggressive auto-resolve: {resolved} events")
+                except Exception as e:
+                    logger.warning(f"Aggressive auto-resolve failed: {e}")
+
+            if self._cycle_count % 360 == 0:
+                try:
+                    self.memory.health_check_db_size()
+                except Exception as e:
+                    logger.warning(f"DB size check failed: {e}")
+
+            if self._cycle_count % 180 == 0 and self._cycle_count > 0:
+                try:
+                    db_actuator = self.actuators.get("database")
+                    if db_actuator and hasattr(db_actuator, "heartbeat"):
+                        db_actuator.heartbeat()
+                except Exception as e:
+                    logger.warning(f"Database actuator heartbeat failed: {e}")
+
+            elapsed = time.time() - loop_start
+            try:
+                open_count = len(self.memory.get_open_events(limit=100))
+            except Exception:
+                open_count = 0
+            sleep_for = self.enterprise.adaptive_sleep(elapsed, open_count)
+            self.enterprise.cycle_end()
+            self._shutdown_event.wait(timeout=sleep_for)
+
+            if self._sleep_multiplier > 1.0:
+                self._sleep_multiplier = max(1.0, self._sleep_multiplier * 0.95)
+                if self._sleep_multiplier == 1.0:
+                    self._restore_sensor_intervals()
+
+        self._shutdown()
+
+    def _log_status(self):
+        try:
+            stats = self.memory.get_stats()
+            logger.info(f"Status: cycles={self._cycle_count}, open={stats['open_events']}, critical={stats['critical_open']}, actions={stats['total_actions']}")
+        except Exception as e:
+            logger.debug(f"Status log failed: {e}")
+
+    def _shutdown(self):
+        logger.info("Autonomic agent shutting down...")
+        self._reflex_arc.stop()
+        self._predictive_preemption.stop()
+        self._disk_pressure.stop()
+        self._remove_pid()
+        try:
+            stats = self.memory.get_stats()
+            logger.info(f"Session stats: {stats}")
+        except Exception:
+            pass
+        logger.info("Goodbye.")
+
+    def stop(self):
+        logger.info("Stop requested")
+        self.running = False
+        self._shutdown_event.set()
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "running": self.running,
+            "sensors": [s.name for s in self.sensors],
+            "actuators": list(self.actuators.keys()),
+            "cycles": self._cycle_count,
+            "stats": self.memory.get_stats(),
+            "immune": {
+                "reflex_triggered": self._reflex_arc.is_triggered(),
+                "disabled_sensors": list(self._disabled_sensors),
+                "sleep_multiplier": self._sleep_multiplier,
+            },
+        }

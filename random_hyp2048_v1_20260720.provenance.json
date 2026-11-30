@@ -1,0 +1,9 @@
+{
+  "type": "random_hyperplane",
+  "input_dim": 384,
+  "output_bits": 2048,
+  "seed": 20260720,
+  "script": "scripts/bits_duel.py",
+  "timestamp": "2026-07-22T04:51:11.369001+00:00",
+  "npz_sha256": "8f0163f20ef00ad05bf92862a97ee5516a9c7ee0c3bb9d4d31859c152150b582"
+}

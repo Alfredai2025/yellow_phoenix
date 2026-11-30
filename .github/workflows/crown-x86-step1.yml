@@ -1,0 +1,93 @@
+name: crown-x86-step1
+on:
+  workflow_dispatch:
+
+jobs:
+  step1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      YP_DATA_DIR: ${{ github.workspace }}/data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: STAGE download-data
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p data logs
+          ok=0
+          for i in 1 2 3; do
+            if gh release download x86-ci-data-v1 --dir data --clobber; then ok=1; break; fi
+            echo "=== STAGE download FAILED attempt $i ==="; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "=== STAGE download HARD FAIL ==="; exit 1; }
+          echo DONE-download
+
+      - name: STAGE preflight
+        run: |
+          ls -la data
+          check() { s=$(stat -c%s "data/$1" 2>/dev/null || echo 0); if [ "$s" != "$2" ]; then echo "=== STAGE preflight FAILED: $1 size $s != $2 ==="; exit 1; fi; }
+          check graph_crown_t.ypfl 1180127893
+          check codes2bit.u8 65021280
+          check dec_norm2.f32 2709220
+          check est_meta.json 17003
+          check rot_queries_f64.bin 3072000
+          check rot_qn2_f64.bin 8000
+          check gt100_1k.u32 400000
+          echo DONE-preflight
+
+      - name: STAGE build
+        run: |
+          cd crown
+          ok=0
+          for i in 1 2; do
+            if cargo build --release 2>&1 | tee ../logs/build.log; then ok=1; break; fi
+            echo "=== STAGE build FAILED attempt $i ==="; sleep 30
+          done
+          [ "$ok" = 1 ] && [ -x target/release/crown ] || { echo "=== STAGE build HARD FAIL ==="; exit 1; }
+          echo DONE-build
+
+      - name: STAGE run-ef160
+        run: |
+          cd crown
+          EF=160 ./target/release/crown time kernel 2>&1 | tee ../logs/run_ef160.log
+          echo DONE-run-ef160
+
+      - name: STAGE run-ef256
+        run: |
+          cd crown
+          EF=256 ./target/release/crown time kernel 2>&1 | tee ../logs/run_ef256.log
+          echo DONE-run-ef256
+
+      - name: STAGE determinism-check
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          exp = {160: ('0.9160','168.4','2583'), 256: ('0.9689','264.1','3803')}
+          ok = True
+          for ef,(r,p,e) in exp.items():
+              txt = open(f'logs/run_ef{ef}.log').read()
+              runs = re.findall(r'recall=([\d.]+) pops/q=([\d.]+) evals/q=(\d+)', txt)
+              print(f'ef{ef} deterministic columns:', runs, 'expected', (r,p,e))
+              if not runs: print(f'=== P1 FAIL ef{ef}: no RUN lines ==='); ok = False
+              for rr,pp,ee in runs:
+                  if (rr,pp,ee) != (r,p,e):
+                      print(f'=== P1 MISMATCH ef{ef}: got {rr}/{pp}/{ee} expected {r}/{p}/{e} ==='); ok = False
+          qps = re.findall(r'qps=(\d+)', open('logs/run_ef160.log').read())
+          print('ef160 QPS scout (band 1800-2400, SCOUT label, shared runner):', qps)
+          print('P1 VERDICT:', 'PASS' if ok else 'FAIL')
+          sys.exit(0 if ok else 1)
+          PY
+          echo DONE-determinism
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crown-x86-step1-logs
+          path: logs/

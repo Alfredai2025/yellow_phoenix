@@ -1,0 +1,438 @@
+{
+  "/Users/mac/yellow_phoenix/src/ism_error.rs": {
+    "mtime": 1784634006.4848797,
+    "size": 1110
+  },
+  "/Users/mac/yellow_phoenix/src/flat_mmap_array.rs": {
+    "mtime": 1784641505.8099425,
+    "size": 3477
+  },
+  "/Users/mac/yellow_phoenix/src/direct_hash.rs": {
+    "mtime": 1784179324.6270247,
+    "size": 4795
+  },
+  "/Users/mac/yellow_phoenix/src/ffi_kernel.rs": {
+    "mtime": 1782869288.5008883,
+    "size": 13955
+  },
+  "/Users/mac/yellow_phoenix/src/distance.rs": {
+    "mtime": 1782826534.6527758,
+    "size": 4983
+  },
+  "/Users/mac/yellow_phoenix/src/pq.rs": {
+    "mtime": 1783388826.2249224,
+    "size": 8542
+  },
+  "/Users/mac/yellow_phoenix/src/adaptive_cache.rs": {
+    "mtime": 1784600450.699882,
+    "size": 4829
+  },
+  "/Users/mac/yellow_phoenix/src/ffi_ghosts.rs": {
+    "mtime": 1783743597.6806204,
+    "size": 2294
+  },
+  "/Users/mac/yellow_phoenix/src/parallel_builder.rs": {
+    "mtime": 1784633606.6178544,
+    "size": 6512
+  },
+  "/Users/mac/yellow_phoenix/src/config_validator.rs": {
+    "mtime": 1784601814.0030236,
+    "size": 5841
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_cascade.rs": {
+    "mtime": 1783921845.3636918,
+    "size": 2930
+  },
+  "/Users/mac/yellow_phoenix/src/solver.rs": {
+    "mtime": 1784179324.6298058,
+    "size": 2622
+  },
+  "/Users/mac/yellow_phoenix/src/ffi_unified.rs": {
+    "mtime": 1784649494.5175645,
+    "size": 26636
+  },
+  "/Users/mac/yellow_phoenix/src/audit.rs": {
+    "mtime": 1784601331.7502644,
+    "size": 3891
+  },
+  "/Users/mac/yellow_phoenix/src/flat_array.rs": {
+    "mtime": 1784679075.3562684,
+    "size": 11086
+  },
+  "/Users/mac/yellow_phoenix/src/lib.rs": {
+    "mtime": 1784641204.5408208,
+    "size": 8377
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_hopfield_weights.rs": {
+    "mtime": 1783951220.7525606,
+    "size": 1327
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_registry.rs": {
+    "mtime": 1783864696.3537247,
+    "size": 1843
+  },
+  "/Users/mac/yellow_phoenix/src/query.rs": {
+    "mtime": 1782802769.9783273,
+    "size": 13580
+  },
+  "/Users/mac/yellow_phoenix/src/ism_watchdog_integration.rs": {
+    "mtime": 1784634168.0218797,
+    "size": 383
+  },
+  "/Users/mac/yellow_phoenix/src/watchdog.rs": {
+    "mtime": 1784635304.205943,
+    "size": 10960
+  },
+  "/Users/mac/yellow_phoenix/src/hybrid_engine.rs": {
+    "mtime": 1783866380.5386026,
+    "size": 10517
+  },
+  "/Users/mac/yellow_phoenix/src/multi_base_crystal.rs": {
+    "mtime": 1784348894.0391,
+    "size": 13655
+  },
+  "/Users/mac/yellow_phoenix/src/hybrid_mesh.rs": {
+    "mtime": 1784649456.328412,
+    "size": 50375
+  },
+  "/Users/mac/yellow_phoenix/src/build_advisor.rs": {
+    "mtime": 1784634051.6826527,
+    "size": 3382
+  },
+  "/Users/mac/yellow_phoenix/src/crystal.rs": {
+    "mtime": 1784349038.9702835,
+    "size": 12913
+  },
+  "/Users/mac/yellow_phoenix/src/cheat_sheet_cascade.rs": {
+    "mtime": 1783935907.0490322,
+    "size": 15560
+  },
+  "/Users/mac/yellow_phoenix/src/intelligent_shard_manager.rs": {
+    "mtime": 1784635884.6976166,
+    "size": 17219
+  },
+  "/Users/mac/yellow_phoenix/src/metrics.rs": {
+    "mtime": 1784601280.1466544,
+    "size": 6058
+  },
+  "/Users/mac/yellow_phoenix/src/ffi_pq.rs": {
+    "mtime": 1783254660.518504,
+    "size": 2054
+  },
+  "/Users/mac/yellow_phoenix/src/tensor_spectral.rs": {
+    "mtime": 1784089755.5981386,
+    "size": 8419
+  },
+  "/Users/mac/yellow_phoenix/src/ffi.rs": {
+    "mtime": 1784694919.3466322,
+    "size": 21939
+  },
+  "/Users/mac/yellow_phoenix/src/cross_check.rs": {
+    "mtime": 1784556507.006396,
+    "size": 11060
+  },
+  "/Users/mac/yellow_phoenix/src/proof_of_life.rs": {
+    "mtime": 1784179335.1641982,
+    "size": 1659
+  },
+  "/Users/mac/yellow_phoenix/src/ffi_adaptive.rs": {
+    "mtime": 1784607571.1464362,
+    "size": 9634
+  },
+  "/Users/mac/yellow_phoenix/src/unified_all.rs": {
+    "mtime": 1784556339.6254795,
+    "size": 31122
+  },
+  "/Users/mac/yellow_phoenix/src/flat_ffi.rs": {
+    "mtime": 1784679094.8783948,
+    "size": 10979
+  },
+  "/Users/mac/yellow_phoenix/src/hot_reload.rs": {
+    "mtime": 1784601173.6494923,
+    "size": 3354
+  },
+  "/Users/mac/yellow_phoenix/src/spill_manager.rs": {
+    "mtime": 1784600413.7405882,
+    "size": 8358
+  },
+  "/Users/mac/yellow_phoenix/src/mmap_shard.rs": {
+    "mtime": 1784599784.5470862,
+    "size": 13060
+  },
+  "/Users/mac/yellow_phoenix/src/router.rs": {
+    "mtime": 1784179324.629555,
+    "size": 8099
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_score.rs": {
+    "mtime": 1783954091.9384007,
+    "size": 16874
+  },
+  "/Users/mac/yellow_phoenix/src/math.rs": {
+    "mtime": 1784179324.6288912,
+    "size": 5337
+  },
+  "/Users/mac/yellow_phoenix/src/pressure_gauge.rs": {
+    "mtime": 1784599052.6630833,
+    "size": 7413
+  },
+  "/Users/mac/yellow_phoenix/src/temporal_evolution.rs": {
+    "mtime": 1784349037.9348724,
+    "size": 12894
+  },
+  "/Users/mac/yellow_phoenix/src/shard_query_engine.rs": {
+    "mtime": 1784617701.4107559,
+    "size": 1317
+  },
+  "/Users/mac/yellow_phoenix/src/exact_cascade.rs": {
+    "mtime": 1783154334.591386,
+    "size": 6601
+  },
+  "/Users/mac/yellow_phoenix/src/thread_guard.rs": {
+    "mtime": 1784600812.490936,
+    "size": 3725
+  },
+  "/Users/mac/yellow_phoenix/src/build_context.rs": {
+    "mtime": 1784634025.0814478,
+    "size": 1789
+  },
+  "/Users/mac/yellow_phoenix/src/flat_query_engine.rs": {
+    "mtime": 1784679085.2714276,
+    "size": 9803
+  },
+  "/Users/mac/yellow_phoenix/src/system_profiler.rs": {
+    "mtime": 1784599410.806656,
+    "size": 14354
+  },
+  "/Users/mac/yellow_phoenix/src/flow_simd.rs": {
+    "mtime": 1783940421.0468647,
+    "size": 10733
+  },
+  "/Users/mac/yellow_phoenix/src/health_check.rs": {
+    "mtime": 1784601817.469772,
+    "size": 6592
+  },
+  "/Users/mac/yellow_phoenix/src/ism_ffi.rs": {
+    "mtime": 1784635473.8050048,
+    "size": 7750
+  },
+  "/Users/mac/yellow_phoenix/src/prime_overlay.rs": {
+    "mtime": 1784553400.995973,
+    "size": 12905
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_operators.rs": {
+    "mtime": 1784288409.8273787,
+    "size": 26940
+  },
+  "/Users/mac/yellow_phoenix/src/dynamic_mesh.rs": {
+    "mtime": 1784346965.7661436,
+    "size": 19975
+  },
+  "/Users/mac/yellow_phoenix/src/lsh.rs": {
+    "mtime": 1782920443.0436313,
+    "size": 3398
+  },
+  "/Users/mac/yellow_phoenix/src/degradation.rs": {
+    "mtime": 1784601315.738708,
+    "size": 3763
+  },
+  "/Users/mac/yellow_phoenix/src/flow_retrieval.rs": {
+    "mtime": 1783937961.2560146,
+    "size": 3971
+  },
+  "/Users/mac/yellow_phoenix/src/circuit_breaker.rs": {
+    "mtime": 1784600688.1139793,
+    "size": 5617
+  },
+  "/Users/mac/yellow_phoenix/src/query_autopoiesis.rs": {
+    "mtime": 1783743487.889436,
+    "size": 4064
+  },
+  "/Users/mac/yellow_phoenix/src/shard.rs": {
+    "mtime": 1784620188.3744109,
+    "size": 4014
+  },
+  "/Users/mac/yellow_phoenix/src/resource_quota.rs": {
+    "mtime": 1784601503.6704493,
+    "size": 5426
+  },
+  "/Users/mac/yellow_phoenix/src/types/graded.rs": {
+    "mtime": 1782826954.7797709,
+    "size": 5288
+  },
+  "/Users/mac/yellow_phoenix/src/types/mod.rs": {
+    "mtime": 1782826534.6516132,
+    "size": 54
+  },
+  "/Users/mac/yellow_phoenix/src/types/multivector.rs": {
+    "mtime": 1782868634.544905,
+    "size": 6122
+  },
+  "/Users/mac/yellow_phoenix/src/types/ternary.rs": {
+    "mtime": 1782826702.0912247,
+    "size": 5093
+  },
+  "/Users/mac/yellow_phoenix/src/core/encoder.rs": {
+    "mtime": 1783039438.4669507,
+    "size": 17041
+  },
+  "/Users/mac/yellow_phoenix/src/core/simd.rs": {
+    "mtime": 1782722504.0299475,
+    "size": 3744
+  },
+  "/Users/mac/yellow_phoenix/src/core/hologram_index.rs": {
+    "mtime": 1782869151.0316792,
+    "size": 3881
+  },
+  "/Users/mac/yellow_phoenix/src/core/geometric_autopoiesis.rs": {
+    "mtime": 1783688044.887642,
+    "size": 14042
+  },
+  "/Users/mac/yellow_phoenix/src/core/sdm.rs": {
+    "mtime": 1782799423.324046,
+    "size": 8129
+  },
+  "/Users/mac/yellow_phoenix/src/core/mod.rs": {
+    "mtime": 1782869118.4092822,
+    "size": 158
+  },
+  "/Users/mac/yellow_phoenix/src/core/tiered_query.rs": {
+    "mtime": 1782869218.9468806,
+    "size": 10424
+  },
+  "/Users/mac/yellow_phoenix/src/core/hologram.rs": {
+    "mtime": 1783688021.7990913,
+    "size": 5753
+  },
+  "/Users/mac/yellow_phoenix/src/core/resonance.rs": {
+    "mtime": 1782752397.8027084,
+    "size": 11212
+  },
+  "/Users/mac/yellow_phoenix/src/memory/layout.rs": {
+    "mtime": 1782721021.2095182,
+    "size": 337
+  },
+  "/Users/mac/yellow_phoenix/src/memory/ring_buffer.rs": {
+    "mtime": 1782724547.9506006,
+    "size": 2804
+  },
+  "/Users/mac/yellow_phoenix/src/memory/mod.rs": {
+    "mtime": 1782724375.2768598,
+    "size": 37
+  },
+  "/Users/mac/yellow_phoenix/src/bin/cascade_service.rs": {
+    "mtime": 1783694430.9221756,
+    "size": 2693
+  },
+  "/Users/mac/yellow_phoenix/src/bin/phoenix_bench.rs": {
+    "mtime": 1784707434.990691,
+    "size": 8715
+  },
+  "/Users/mac/yellow_phoenix/src/bin/query.rs": {
+    "mtime": 1783143281.5231826,
+    "size": 2621
+  },
+  "/Users/mac/yellow_phoenix/src/.backup_phase5/lib.rs": {
+    "mtime": 1783695119.2493982,
+    "size": 6310
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_proven_operators/gradient_descent.rs": {
+    "mtime": 1783921774.3920848,
+    "size": 1795
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_proven_operators/max_entropy.rs": {
+    "mtime": 1783921774.3899798,
+    "size": 1158
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_proven_operators/mod.rs": {
+    "mtime": 1783921845.3613713,
+    "size": 73
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_proven_operators/channel_capacity.rs": {
+    "mtime": 1783921774.3874645,
+    "size": 1329
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_score/local_consensus.rs": {
+    "mtime": 1783953106.7763565,
+    "size": 2646
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_score/autoinformationtheory35357.rs": {
+    "mtime": 1783952471.137063,
+    "size": 2263
+  },
+  "/Users/mac/yellow_phoenix/src/cgt_score/prefixweightedhamming.rs": {
+    "mtime": 1783949896.0935566,
+    "size": 940
+  },
+  "/Users/mac/yellow_phoenix/src/algebra/dual.rs": {
+    "mtime": 1782827944.016664,
+    "size": 3579
+  },
+  "/Users/mac/yellow_phoenix/src/algebra/flow.rs": {
+    "mtime": 1782829501.4210935,
+    "size": 4157
+  },
+  "/Users/mac/yellow_phoenix/src/algebra/conformal.rs": {
+    "mtime": 1782828902.5772684,
+    "size": 2006
+  },
+  "/Users/mac/yellow_phoenix/src/algebra/mod.rs": {
+    "mtime": 1782826534.6517212,
+    "size": 96
+  },
+  "/Users/mac/yellow_phoenix/src/algebra/rotor.rs": {
+    "mtime": 1782827638.0321662,
+    "size": 3250
+  },
+  "/Users/mac/yellow_phoenix/src/algebra/wedge.rs": {
+    "mtime": 1782827219.9262435,
+    "size": 3552
+  },
+  "/Users/mac/yellow_phoenix/src/algebra/meet_join.rs": {
+    "mtime": 1782828331.1626217,
+    "size": 4715
+  },
+  "/Users/mac/yellow_phoenix/docs/cgt_flat_array_v04.md": {
+    "mtime": 1784637390.5704296,
+    "size": 2797
+  },
+  "/Users/mac/yellow_phoenix/docs/BENCHMARK_REPORT.md": {
+    "mtime": 1782779794.0663848,
+    "size": 2503
+  },
+  "/Users/mac/yellow_phoenix/docs/whitepapers/Yellow_Phoenix_Whitepaper.md": {
+    "mtime": 1782817233.9631598,
+    "size": 18623
+  },
+  "/Users/mac/yellow_phoenix/docs/whitepapers/AIDER_CONTEXT.md": {
+    "mtime": 1782817233.9593787,
+    "size": 2756
+  },
+  "/Users/mac/yellow_phoenix/docs/whitepapers/Yellow_Phoenix_Whitepaper_Narrative.md": {
+    "mtime": 1782817233.963472,
+    "size": 14629
+  },
+  "/Users/mac/yellow_phoenix/docs/whitepapers/Yellow_Phoenix_Technical_Whitepaper_v3.md": {
+    "mtime": 1782817233.961445,
+    "size": 63772
+  },
+  "/Users/mac/yellow_phoenix/docs/whitepapers/Yellow_Phoenix_Technical_Whitepaper.md": {
+    "mtime": 1782817233.9606588,
+    "size": 34666
+  },
+  "/Users/mac/yellow_phoenix/docs/whitepapers/Yellow_Phoenix_Truth_Audit_Whitepaper.md": {
+    "mtime": 1782817233.9623516,
+    "size": 19783
+  },
+  "/Users/mac/yellow_phoenix/docs/whitepaper/competitive_benchmark.md": {
+    "mtime": 1782804695.6202767,
+    "size": 3261
+  },
+  "/Users/mac/yellow_phoenix/docs/build/gfh_master_build.md": {
+    "mtime": 1782978109.1398225,
+    "size": 10613
+  },
+  "/Users/mac/yellow_phoenix/PROOF_OF_LIFE.md": {
+    "mtime": 1784688622.5336747,
+    "size": 47050
+  }
+}

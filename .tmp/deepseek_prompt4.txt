@@ -1,0 +1,33 @@
+You are continuing the CGT v2 build for Yellow Phoenix.
+
+Current state:
+- Rust score ABI in src/cgt_score.rs with CgtScoreOperator trait and yp_cgt_score FFI.
+- Operators: hamming (canary, R@10=0.59), fisher_weighted_hamming (shadow), prefixweightedhamming (shadow), hopfield_hamming (dormant, failed validation), and one auto-generated operator (dormant, low recall).
+- Validation harness uses FAISS IndexFlatIP on 13,166 papers with 512-bit ITQ hashes.
+- auto_codegen.py calls DeepSeek-V4-Flash to generate a Rust score_body and writes it via phase6_codegen.generate_score_operator(). Sometimes the generated code has type errors (e.g., f64 assigned to f32 scores[i]) and fails cargo build.
+
+We want to build two improvements next:
+
+1. Fix the Hopfield operator.
+   The full-corpus Hebbian weight matrix (13k patterns, 512 bits) exceeds classical Hopfield capacity, so recall@10 is ~0.002. Propose a practical replacement that still uses associative-memory ideas but fits the existing trait:
+   ```rust
+   fn score(&self, query: &[u8; 64], candidates: &[u8], scores: &mut [f32]) -> Result<(), &'static str>;
+   ```
+   Options:
+   - Local consensus: score each candidate by Hamming, pick top-K candidates, compute bitwise majority consensus hash, then re-score all candidates by Hamming to consensus.
+   - Cluster-centroid memory: offline cluster corpus hashes (e.g., k-means or spectral), store centroid hashes, relax query toward nearest centroid, then Hamming score.
+   - Modern Hopfield / exponential attention: but that is essentially nearest-neighbor; avoid if redundant.
+   Provide the Rust implementation, any offline Python preprocessing needed, and registration steps. Keep it safe Rust, no extra crates.
+
+2. Compile-fix loop for auto_codegen.
+   Design a function compile_fix_score_body(body, theorem_a, theorem_b, max_retries=3) that:
+   - Writes the operator file.
+   - Runs `cargo check --features cgt_score`.
+   - If errors, parses stderr and sends the original code + errors back to DeepSeek.
+   - Repeats until cargo check passes or max_retries reached.
+   Provide the prompt to use for the fix round, how to extract the corrected code block, and how to integrate this into cgt_v2/auto_codegen.py and cgt_v2/cgt_daemon.py generate.
+
+3. (Optional) Lightweight paraphrase adversarial queries without an external translation model.
+   Suggest simple text perturbations for validation_harness.py that simulate paraphrase: random word deletion, synonym replacement via a tiny local dictionary, word order swap, punctuation insertion. We can skip if too much.
+
+Please provide concrete Rust/Python code, file paths, and integration steps. Accuracy over speed; never auto-promote operators beyond shadow.

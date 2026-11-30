@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- PREPARED, NOT LOADED. Load only on explicit user ruling.
+     Auto-feed meal: every 6h, gated (lid + disk floor inside the script). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.yellowphoenix.autofeed</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/mac/yellow_phoenix/.venv/bin/python</string>
+    <string>/Users/mac/yellow_phoenix/scripts/auto_feed.py</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/mac/yellow_phoenix</string>
+  <key>StartInterval</key>
+  <integer>21600</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/mac/yellow_phoenix/logs/auto_feed.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/mac/yellow_phoenix/logs/auto_feed.err</string>
+</dict>
+</plist>

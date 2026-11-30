@@ -1,0 +1,37 @@
+You are continuing the CGT v2 refactor for Yellow Phoenix.
+
+What is already built (Python side):
+- cgt_v2/operator_lifecycle.py with 5-state machine (dormant → shadow → human_approve → canary → active)
+- cgt_v2/validation_harness.py that uses FAISS IndexFlatIP on paper_embeddings.npy (13,166 × 384) and itq_hashes_512.npy (13,166 × 64) to compute Recall@k and latency
+- cgt_v2/operators/hamming.py — first correct operator that scores real candidate hashes
+- cgt_v2/cgt_ensemble.py — feature-flagged ensemble reranker
+- cgt_v2/approve_operator.py — human approval CLI
+- hardcoded API key removed from phase6_codegen.py
+
+What we need now:
+Implement the Rust scoring ABI so theorem-derived operators can be written in Rust, compiled into the existing libpams.dylib, and called from Python validation_harness.py and cgt_ensemble.py.
+
+Constraints:
+- Crate: mirror_mesh, lib name pams, crate-type cdylib + rlib.
+- Existing Cargo.toml has features: std, default=["std"], dormant=[].
+- Existing src/lib.rs includes `mod cgt_operators;` and `mod cgt_registry;`.
+- Existing src/cgt_operators.rs exposes old C ABI functions like `yp_cgt_kraft_gradient(_mesh_handle, query_hash, query_len, top_k) -> *mut c_char` returning JSON. Do not break these.
+- We want a NEW module, e.g. src/cgt_score.rs, behind a feature flag (add `cgt_score = []` to Cargo.toml or reuse dormant).
+- Each new operator must accept a query hash (64 bytes) and a flat candidate hashes buffer (N * 64 bytes) and return N f32 scores (higher = more similar).
+- Python should call a single dispatch FFI like `yp_cgt_score(op_name, query_ptr, candidates_ptr, num_candidates, scores_ptr) -> i32`.
+
+Please design and provide:
+1. Cargo.toml feature addition.
+2. src/lib.rs module inclusion.
+3. src/cgt_score.rs containing:
+   - A `CgtScoreOperator` trait.
+   - A registry/dispatch mechanism mapping operator name strings to operator instances.
+   - A `cgt_score` C FFI function.
+   - At least two operators:
+     a. `CgtHamming` — returns 512 - Hamming distance.
+     b. `CgtFisherWeightedHamming` — uses per-bit weights precomputed from bit variance across the corpus. Show how to compute weights offline from itq_hashes_512.npy and embed them as a const array or load at runtime.
+4. A Python ctypes wrapper in cgt_v2/rust_score_bridge.py that calls yp_cgt_score for a named operator.
+5. A minimal update to cgt_v2/validation_harness.py so it can evaluate a Rust operator by name through the bridge.
+6. A new codegen template for phase6_codegen.py that generates candidate-scoring Rust code instead of the old JSON self-score functions.
+
+Keep it rigorous and minimal. Do not change existing live search code. All new code should be behind the feature flag. Provide exact file paths and code blocks.

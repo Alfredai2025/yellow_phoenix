@@ -1,0 +1,27 @@
+PASTE THESE COMMANDS INTO THE DIGITALOCEAN WEB CONSOLE
+(for droplet 157.230.255.219)
+
+# 1. Check if SSH is running
+systemctl status sshd
+
+# 2. Start/enable SSH if needed
+systemctl start sshd
+systemctl enable sshd
+
+# 3. Check firewall
+ufw status
+
+# 4. Allow SSH through firewall
+ufw allow 22/tcp
+ufw reload
+
+# 5. Ensure root login + password auth are enabled
+sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+systemctl restart sshd
+
+# 6. Verify SSH is listening
+ss -tlnp | grep :22
+
+# 7. Test locally
+ssh localhost -p 22 echo "SSH WORKING"

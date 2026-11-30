@@ -1,0 +1,59 @@
+{
+  "yp_binary_hnsw": {
+    "label": "YP Binary HNSW",
+    "search_p50_us": 161.8,
+    "search_p95_us": 212.6,
+    "search_p99_us": 291.1,
+    "build_sec": 22.1,
+    "memory_mb": 18.3,
+    "speedup_vs_bf": 176.1,
+    "self_recall_at_10": 100,
+    "verdict": "WORLD CLASS",
+    "verdict_color": "#00ff88",
+    "badge": "\u26a1 176.1\u00d7 vs brute-force"
+  },
+  "yp_binary_vs_faiss": {
+    "label": "YP Binary HNSW vs FAISS",
+    "faiss_p50_us": 431.0,
+    "yp_p50_us": 115.4,
+    "speedup_vs_faiss_p50": 3.73,
+    "faiss_memory_mb": 172.4,
+    "yp_memory_mb": 18.3,
+    "memory_reduction": 9.4,
+    "yp_recall_at_10": 42.9,
+    "verdict": "WORLD CLASS",
+    "verdict_color": "#00ff88",
+    "badge": "\u26a1 3.7\u00d7 faster, 9.4\u00d7 smaller"
+  },
+  "yp_two_tier": {
+    "label": "YP Two-Tier (HNSW + Re-rank)",
+    "search_p50_us": 314.5,
+    "search_p95_us": 371.6,
+    "search_p99_us": 402.4,
+    "tier1_p50_us": 210.2,
+    "tier2_p50_us": 39.6,
+    "recall_at_1": 99.8,
+    "recall_at_5": 91.2,
+    "recall_at_10": 83.4,
+    "verdict": "WORLD CLASS",
+    "verdict_color": "#00ff88",
+    "badge": "\ud83c\udfaf 99.8% R@1"
+  },
+  "faiss_hnsw": {
+    "label": "FAISS HNSW (384-d float)",
+    "search_p50_us": 431.0,
+    "search_p95_us": 550.1,
+    "search_p99_us": 607.3,
+    "memory_mb": 172.4,
+    "build_sec": 52.5,
+    "recall_at_10": 99.98,
+    "verdict": "GOOD",
+    "verdict_color": "#ffaa00",
+    "badge": "BASELINE"
+  },
+  "meta": {
+    "dataset": "100K real ITQ hashes / 384-d MiniLM embeddings",
+    "device": "Apple M1 (arm64)",
+    "date": "2026-07-28T17:39:04.892532"
+  }
+}

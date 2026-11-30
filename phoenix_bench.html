@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phoenix Bench — Yellow Phoenix</title>
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --panel: #12121a;
+    --border: #1e1e2e;
+    --text: #e8e8f0;
+    --text-dim: #6e6e8a;
+    --accent: #00f0c8;
+    --accent-dim: #00a080;
+    --warning: #f0e800;
+    --font: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 20px;
+  }
+  .container { width: 100%; max-width: 720px; }
+  .header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 32px;
+  }
+  .logo {
+    width: 52px; height: 52px; border-radius: 14px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-dim));
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 22px; color: var(--bg);
+    box-shadow: 0 0 24px rgba(0,240,200,0.15);
+  }
+  .header-text h1 { font-size: 28px; font-weight: 600; letter-spacing: -0.5px; }
+  .header-text p { font-size: 15px; color: var(--text-dim); margin-top: 4px; }
+  .score-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+    margin-bottom: 28px;
+  }
+  .score-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px;
+    position: relative;
+    overflow: hidden;
+  }
+  .score-card::before {
+    content: "";
+    position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-dim));
+    opacity: 0.6;
+  }
+  .score-card.gold::before {
+    background: linear-gradient(90deg, var(--warning), #c8b800);
+    opacity: 0.8;
+  }
+  .score-label {
+    font-size: 12px; text-transform: uppercase;
+    letter-spacing: 1.5px; color: var(--text-dim);
+    margin-bottom: 8px;
+  }
+  .score-value {
+    font-size: 42px; font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+  .score-unit {
+    font-size: 18px; font-weight: 400;
+    color: var(--text-dim); margin-left: 4px;
+  }
+  .score-meta {
+    margin-top: 10px;
+    display: flex; gap: 8px; flex-wrap: wrap;
+  }
+  .badge {
+    font-size: 12px; font-weight: 600;
+    padding: 4px 10px; border-radius: 6px;
+    background: rgba(0,240,200,0.1);
+    color: var(--accent);
+    border: 1px solid rgba(0,240,200,0.2);
+  }
+  .badge.gold {
+    background: rgba(240,232,0,0.1);
+    color: var(--warning);
+    border-color: rgba(240,232,0,0.2);
+  }
+  .bar-bg {
+    width: 100%; height: 6px; border-radius: 3px;
+    background: var(--border); margin-top: 14px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%; border-radius: 3px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-dim));
+    width: 0;
+    transition: width 1.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .bar-fill.gold {
+    background: linear-gradient(90deg, var(--warning), #c8b800);
+  }
+  .details {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px;
+    margin-bottom: 20px;
+  }
+  .details h2 {
+    font-size: 16px; font-weight: 600;
+    margin-bottom: 16px; color: var(--text);
+  }
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 1px;
+    color: var(--text-dim); padding: 8px 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  td {
+    font-size: 14px; padding: 12px 4px;
+    border-bottom: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+  }
+  tr:last-child td { border-bottom: none; }
+  .highlight { color: var(--accent); font-weight: 600; }
+  .note {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 20px;
+    font-size: 14px; line-height: 1.6;
+    color: var(--text-dim);
+    margin-bottom: 20px;
+  }
+  .note strong { color: var(--text); }
+  .actions {
+    display: flex; gap: 12px;
+  }
+  .btn {
+    flex: 1; padding: 14px 20px; border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    font-size: 15px; font-weight: 600;
+    cursor: pointer; text-align: center;
+    transition: all 0.15s;
+    text-decoration: none;
+  }
+  .btn:hover { background: var(--border); }
+  .btn-primary {
+    background: var(--accent);
+    color: var(--bg);
+    border-color: var(--accent);
+  }
+  .btn-primary:hover {
+    background: var(--accent-dim);
+    border-color: var(--accent-dim);
+  }
+  .device-tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--text-dim);
+    margin-top: 8px;
+  }
+  .device-tag::before {
+    content: "●"; color: var(--accent); font-size: 10px;
+  }
+  @media (max-width: 560px) {
+    .score-grid { grid-template-columns: 1fr; }
+    .score-value { font-size: 36px; }
+    .header-text h1 { font-size: 22px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div class="logo">YP</div>
+    <div class="header-text">
+      <h1>Phoenix Bench</h1>
+      <p>AI memory benchmark — Yellow Phoenix retrieval engine</p>
+    </div>
+  </div>
+
+  <div class="score-grid">
+    <div class="score-card">
+      <div class="score-label">100K papers</div>
+      <div class="score-value" style="color: var(--accent);">165<span class="score-unit">µs</span></div>
+      <div class="score-meta">
+        <span class="badge">100% R@10</span>
+        <span class="badge">ef=25</span>
+      </div>
+      <div class="bar-bg"><div class="bar-fill" data-width="34%"></div></div>
+      <div class="device-tag">measured on M1 Mac, 8-core</div>
+    </div>
+    <div class="score-card gold">
+      <div class="score-label">1.27M real arXiv</div>
+      <div class="score-value" style="color: var(--warning);">481<span class="score-unit">µs</span></div>
+      <div class="score-meta">
+        <span class="badge gold">99.0% R@10</span>
+        <span class="badge gold">ef=50</span>
+      </div>
+      <div class="bar-bg"><div class="bar-fill gold" data-width="100%"></div></div>
+      <div class="device-tag">1,266,270 real embeddings</div>
+    </div>
+  </div>
+
+  <div class="details">
+    <h2>Benchmark breakdown</h2>
+    <table>
+      <thead>
+        <tr><th>scale</th><th>latency</th><th>R@1</th><th>R@5</th><th>R@10</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>100K (ef=25)</td>
+          <td class="highlight">165 µs</td>
+          <td>100%</td>
+          <td>100%</td>
+          <td class="highlight">100%</td>
+        </tr>
+        <tr>
+          <td>1.27M (ef=50)</td>
+          <td class="highlight">481 µs</td>
+          <td>99.0%</td>
+          <td>98.8%</td>
+          <td class="highlight">99.0%</td>
+        </tr>
+        <tr>
+          <td>1.27M hybrid (c=100)</td>
+          <td>703 µs</td>
+          <td>—</td>
+          <td>—</td>
+          <td>99.2%</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note">
+    <strong>Scaling:</strong> ~2.9× latency for ~13× data — sub-linear. Index build: 1.1s (100K) / 244s (1.27M). The synthetic 1M dataset (12K seeds + Gaussian noise) was adversarial and discarded; all million-scale numbers are from <strong>real arXiv embeddings</strong>.
+  </div>
+
+  <div class="actions">
+    <button class="btn btn-primary" onclick="runBench()">▶ run benchmark</button>
+    <button class="btn" onclick="shareResult()">↗ share</button>
+  </div>
+</div>
+
+<script>
+  function detectDevice() {
+    const ua = navigator.userAgent;
+    let name = "unknown";
+    if (/iPhone|iPad|iPod/.test(ua)) name = "ios";
+    else if (/Android/.test(ua)) name = "android";
+    else if (/Macintosh|Mac OS X/.test(ua)) name = "mac";
+    else if (/Windows/.test(ua)) name = "windows";
+    else if (/Linux/.test(ua)) name = "linux";
+    return {
+      name: name,
+      cores: navigator.hardwareConcurrency || null,
+      memory: navigator.deviceMemory || null,
+      ua: ua
+    };
+  }
+
+  setTimeout(() => {
+    document.querySelectorAll('.bar-fill').forEach(bar => {
+      bar.style.width = bar.dataset.width;
+    });
+  }, 200);
+
+  async function runBench() {
+    const btn = document.querySelector('.btn-primary');
+    const originalText = btn.textContent;
+    btn.textContent = "Running...";
+    btn.disabled = true;
+
+    try {
+      const res = await fetch("http://localhost:5001/bench", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: "machine learning",
+          k: 10,
+          scale: "100k",
+          device: detectDevice()
+        })
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      const device = data.client_device?.name || data.device || "client";
+      alert(`Query: ${data.query}\nLatency: ${data.latency_us} µs\nDevice: ${device}\nTop: ${data.results[0]?.title?.slice(0,50) || "N/A"}`);
+    } catch (e) {
+      alert("API not reachable. Is 'python scripts/phoenix_bench_api.py' running on :5001?");
+    } finally {
+      btn.textContent = originalText;
+      btn.disabled = false;
+    }
+  }
+
+  function shareResult() {
+    const text = "Phoenix Bench: 165 µs / 100% R@10 on 100K papers. 481 µs / 99% R@10 on 1.27M real arXiv. yellow-phoenix.ai";
+    if (navigator.share) {
+      navigator.share({ title: "Phoenix Bench", text: text });
+    } else {
+      navigator.clipboard.writeText(text).then(() => alert("Copied to clipboard!"));
+    }
+  }
+</script>
+</body>
+</html>

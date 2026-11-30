@@ -1,0 +1,35 @@
+[DATA] Embeddings: (12702, 384)
+[DATA] Mesh: 97939 edges, 12702 nodes
+
+==================================================
+OPERATOR: Graph Laplacian
+Matrix: (12702, 12702), nnz: 208578
+  eigsh done in 20.1s, 300 eigenvalues
+RESULT: Graph Laplacian | CV=1.171 | Poisson | 20.1s
+
+==================================================
+OPERATOR: Normalized Laplacian
+Matrix: (12702, 12702), nnz: 208578
+  eigsh done in 5.1s, 300 eigenvalues
+RESULT: Normalized Laplacian | CV=1.099 | Poisson | 5.1s
+
+==================================================
+OPERATOR: Covariance (MiniLM)
+Data: 3000 samples x 384 dims
+  Covariance computed, shape (384, 384)
+  Eigenvalues computed, 384 total
+RESULT: Covariance (MiniLM) | CV=0.675 | intermediate | 0.0s
+
+============================================================
+LEADERBOARD
+============================================================
+Operator                                  CV         Verdict
+------------------------------------------------------------
+Graph Laplacian                        1.171         Poisson
+Normalized Laplacian                   1.099         Poisson
+Covariance (512-bit hashes)              N/A       no_hashes
+Covariance (MiniLM)                    0.675    intermediate
+
+Best: Covariance (MiniLM) (CV=0.675, intermediate)
+
+Saved: shootout_results.txt

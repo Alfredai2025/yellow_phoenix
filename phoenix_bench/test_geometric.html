@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>YP Geometric Path Live Test</title>
+    <style>
+        body { font-family: monospace; padding: 20px; background: #111; color: #0f0; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; margin-right: 10px; margin-bottom: 10px; }
+        #output { white-space: pre-wrap; margin-top: 20px; border: 1px solid #0f0; padding: 10px; }
+        .fast { color: #0f0; }
+        .slow { color: #f90; }
+        .error { color: #f00; }
+    </style>
+</head>
+<body>
+    <h1>Yellow Phoenix — Live Geometric Path Test</h1>
+    <p>Tests real YPEngine.search() via Flask API at localhost:5000</p>
+    
+    <button onclick="runShort()">Test Short Query ("neural network")</button>
+    <button onclick="runLong()">Test Long Query (exact title)</button>
+    <button onclick="runHealth()">Health Check</button>
+    
+    <div id="output">Click a button to test...</div>
+
+    <script>
+    const API = 'http://localhost:5001';
+    
+    async function runShort() {
+        const out = document.getElementById('output');
+        out.textContent = 'Testing short query (should use geometric bypass)...\n';
+        await testQuery('neural network');
+    }
+    
+    async function runLong() {
+        const out = document.getElementById('output');
+        out.textContent = 'Testing long query (should use hash path)...\n';
+        await testQuery('Self-Evidencing Through Recursive Self-Modelling');
+    }
+    
+    async function testQuery(q) {
+        const out = document.getElementById('output');
+        const t0 = performance.now();
+        try {
+            const res = await fetch(`${API}/search`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({query: q, top_k: 5})
+            });
+            const data = await res.json();
+            const elapsed = performance.now() - t0;
+            
+            let color = data.time_ms < 500 ? 'fast' : (data.time_ms < 2000 ? 'slow' : 'error');
+            out.innerHTML = `
+Path: ${data.path}
+Server time: ${data.time_ms} ms
+Total round-trip: ${elapsed.toFixed(1)} ms
+Results: ${data.result_count}
+${data.results.map(r => `  - ${r.title || r.id} (score: ${r.score?.toFixed(3) || '?'})`).join('\n')}
+            `.trim();
+            out.className = color;
+        } catch(e) {
+            out.textContent = 'ERROR: ' + e.message + '\n\nIs the Flask server running?\npython3 scripts/flask_api.py';
+            out.className = 'error';
+        }
+    }
+    
+    async function runHealth() {
+        const out = document.getElementById('output');
+        try {
+            const res = await fetch(`${API}/health`);
+            const data = await res.json();
+            out.textContent = JSON.stringify(data, null, 2);
+            out.className = 'fast';
+        } catch(e) {
+            out.textContent = 'ERROR: ' + e.message;
+            out.className = 'error';
+        }
+    }
+    </script>
+
+<script>
+// YP Binary HNSW results (auto-injected)
+fetch('yp_results.json')
+  .then(r => r.json())
+  .then(data => { window.YP_RESULTS = data; console.log('[YP] Benchmark results loaded', data); })
+  .catch(e => console.warn('[YP] Results not found', e));
+</script>
+</body>
+</html>

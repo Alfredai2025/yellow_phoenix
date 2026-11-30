@@ -1,0 +1,6 @@
+YP Operator Shootout Results
+============================================================
+Graph Laplacian: CV=1.171244552351835, Poisson
+Normalized Laplacian: CV=1.0990957296240578, Poisson
+Covariance (512-bit hashes): CV=N/A, no_hashes
+Covariance (MiniLM): CV=0.6751272082328796, intermediate

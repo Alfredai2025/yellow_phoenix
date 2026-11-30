@@ -1,0 +1,1047 @@
+#!/usr/bin/env python3
+import ctypes
+import os
+import sqlite3
+import numpy as np
+import time
+import hashlib
+import json
+from pathlib import Path
+import logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s %(message)s')
+
+from simhash_encoder import SimHashEncoder
+from title_fallback import build_title_index, title_fallback
+
+
+# === ITQ HAMMING SEARCH (injected by patch_bridge_itq.py) ===
+import numpy as np, pickle, os as _os
+
+_ITQ_PROJ = None
+_ITQ_MEAN = None
+_ITQ_HASHES = None
+_ITQ_PIDS = None
+_ITQ_TITLES = None
+
+def _load_itq_search():
+    global _ITQ_PROJ, _ITQ_MEAN, _ITQ_HASHES, _ITQ_PIDS, _ITQ_TITLES
+    if _ITQ_HASHES is not None:
+        return
+    itq_path = _os.path.expanduser("~/yellow_phoenix/itq_model_512.npz")
+    emb_path = _os.path.expanduser("~/yellow_phoenix/paper_embeddings.npy")
+    meta_path = _os.path.expanduser("~/yellow_phoenix/paper_meta.pkl")
+    
+    data = np.load(itq_path)
+    _ITQ_PROJ = data['proj']
+    _ITQ_MEAN = data['mean']
+    
+    embs = np.load(emb_path)
+    with open(meta_path, 'rb') as f:
+        meta = pickle.load(f)
+    _ITQ_PIDS = meta['pids']
+    _ITQ_TITLES = meta['titles']
+    
+    # Compute hashes once
+    X = embs.astype(np.float32) - _ITQ_MEAN
+    X_proj = X @ _ITQ_PROJ
+    B = X_proj >= 0
+    _ITQ_HASHES = np.packbits(B, axis=1)
+    print(f"[ITQ Search] Loaded {_ITQ_HASHES.shape[0]} hashes, {_ITQ_HASHES.shape[1]} bytes each")
+
+def _itq_search(query_text, top_k=5):
+    _load_itq_search()
+    
+    # Encode query with MiniLM
+    from sentence_transformers import SentenceTransformer
+    model = SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu')
+    emb = model.encode([query_text], convert_to_numpy=True)[0]
+    
+    # ITQ hash
+    X = emb.astype(np.float32) - _ITQ_MEAN
+    h = np.packbits((X @ _ITQ_PROJ) >= 0, axis=0)
+    
+    # Hamming distance (popcount)
+    dists = np.unpackbits(h ^ _ITQ_HASHES, axis=1).sum(axis=1)
+    
+    # Get top-k
+    top_idx = np.argsort(dists)[:top_k]
+    results = []
+    for idx in top_idx:
+        score = 1.0 - (dists[idx] / 512.0)  # normalize to 0-1
+        results.append((score, (str(_ITQ_PIDS[idx]), str(_ITQ_TITLES[idx]))))
+    return results
+
+# === END ITQ INJECTION ===
+
+
+
+try:
+    from sentence_transformers import SentenceTransformer
+    HAS_MINILM = True
+    print("MiniLM: available")
+except ImportError as e:
+    HAS_MINILM = False
+    print(f"MiniLM: NOT available ({e})")
+
+try:
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+    HAS_SKLEARN = True
+    print("sklearn TF-IDF: available")
+except ImportError as e:
+    HAS_SKLEARN = False
+    print(f"sklearn: NOT available ({e})")
+
+DB = "phoenix_knowledge.db"
+TABLE = "papers"
+COL_ID = "id"
+COL_TITLE = "title"
+COL_HASH = "yp_hash512"
+TOP_K = 100
+
+def _stable_id(paper_id):
+    s = str(paper_id)
+    if len(s) == 40 and all(c in '0123456789abcdefABCDEF' for c in s):
+        return int(s, 16) & 0xFFFFFFFFFFFFFFFF
+    return int(hashlib.sha256(s.encode()).hexdigest()[:16], 16)
+
+class RustBridge:
+    def __init__(self, lib_path=None):
+        self.lib = None
+        self.available = {}
+        self.has_mesh = False
+        base = os.path.expanduser("~/yellow_phoenix")
+        candidates = [
+            lib_path,
+            os.path.join(base, "target/release/libpams.dylib"),
+            os.path.join(base, "libpams.dylib"),
+            os.path.join(base, "target/debug/libpams.dylib"),
+            "./target/release/libpams.dylib",
+            "./libpams.dylib",
+            "./libmirror_mesh.dylib",
+        ]
+        found = None
+        for c in candidates:
+            if c and os.path.exists(c):
+                found = c
+                break
+        if not found:
+            print("Rust lib not found. Using Python fallback.")
+            return
+        print(f"Loading Rust lib: {found}")
+        self.lib = ctypes.CDLL(found)
+        sigs = {
+            "yp_proof_of_life": ([], ctypes.c_char_p),
+            "yp_free_string": ([ctypes.c_void_p], None),
+            "yp_encode_text": ([ctypes.c_char_p], ctypes.c_void_p),
+            "yp_unified_mesh_new": ([ctypes.c_uint32, ctypes.c_uint32], ctypes.c_void_p),
+            "yp_unified_mesh_free": ([ctypes.c_void_p], None),
+            "yp_insert_to_mesh_bytes": ([ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "yp_insert_with_col": ([ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "yp_insert_paper": ([ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "yp_insert_to_mesh": ([ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "yp_pq_insert": ([ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "yp_query_mesh_bytes": ([ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "yp_unified_mesh_insert_batch": ([ctypes.c_void_p, ctypes.POINTER(ctypes.c_char_p), ctypes.POINTER(ctypes.c_char_p), ctypes.c_size_t], ctypes.c_int),
+            "yp_unified_mesh_query_direct": ([ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32], ctypes.c_void_p),
+            "yp_unified_mesh_query_geometric": ([ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32], ctypes.c_void_p),
+            "yp_unified_mesh_query_fast": ([ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32], ctypes.c_void_p),
+            "yp_build_edges": ([ctypes.c_int], ctypes.c_int),
+            "yp_unified_mesh_build_edges": ([ctypes.c_void_p, ctypes.c_int], ctypes.c_int),
+            "yp_unified_mesh_build_edges_pruned": ([ctypes.c_void_p, ctypes.c_int], ctypes.c_int),
+            "yp_benchmark_geometric": ([ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "yp_unified_mesh_save": ([ctypes.c_void_p, ctypes.c_char_p], ctypes.c_int),
+            "yp_unified_mesh_load": ([ctypes.c_void_p, ctypes.c_char_p], ctypes.c_int),
+            "yp_save_mesh": ([ctypes.c_char_p], ctypes.c_int),
+            "yp_load_mesh": ([ctypes.c_char_p], ctypes.c_int),
+            "crystal_create": ([], ctypes.c_void_p),
+            "crystal_insert": ([ctypes.c_void_p, ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "crystal_insert_batch": ([ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64), ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int),
+            "crystal_query_direct": ([ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_uint64),
+            "crystal_query_crystal": ([ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_uint64),
+            "crystal_get_neighbors": ([ctypes.c_void_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_size_t)], ctypes.c_int),
+            "crystal_build_spectral": ([ctypes.c_void_p], ctypes.c_int),
+            "yp_cascade_init": ([], None),
+            "yp_cascade_query_fast": ([ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_int)], ctypes.c_double),
+            "yp_cascade_learn": ([ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_uint64], None),
+            "yp_cascade_query_batch": ([ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_int)], ctypes.c_double),
+            "yp_cascade_stats_json": ([], ctypes.c_char_p),
+            "yp_cascade_print_stats": ([], None),
+            "yp_cascade_save": ([ctypes.c_char_p], ctypes.c_int),
+            "yp_cascade_load": ([ctypes.c_char_p], ctypes.c_int),
+            "crystal_destroy": ([ctypes.c_void_p], None),
+            "yp_hybrid_build_edges": ([], ctypes.c_int),
+            "yp_hybrid_save": ([ctypes.c_char_p], ctypes.c_int),
+        }
+        for name, (argtypes, restype) in sigs.items():
+            try:
+                func = getattr(self.lib, name)
+                func.argtypes = argtypes
+                func.restype = restype
+                self.available[name] = func
+                print(f"  {name} OK")
+            except AttributeError as e:
+                import logging
+                logger = logging.getLogger(__name__)
+                logger.warning(f"[yp_bridge] Missing FFI function: {e}")
+        self.has_mesh = any(f in self.available for f in [
+            "yp_insert_to_mesh_bytes", "yp_insert_paper", "yp_insert_to_mesh", "yp_pq_insert",
+            "yp_query_mesh_bytes", "yp_unified_mesh_query_direct", "yp_unified_mesh_insert_batch"
+        ])
+        print(f"Mesh ready: {self.has_mesh} ({len(self.available)} functions)")
+        if "yp_unified_mesh_new" in self.available:
+            self.mesh_handle = self.unified_mesh_new(100000, 100000)
+            self.mesh = self.mesh_handle
+            self.cascade_handle = None
+            print(f"  Mesh initialized (handle={self.mesh_handle})")
+        self.crystal_handle = None
+        self._crystal_hashes = {}
+
+# Phase 5: Ghost module FFI signatures
+# try:
+
+    def unified_mesh_new(self, coarse_cap: int = 100000, fine_cap: int = 100000):
+        """Create empty unified mesh. Returns handle."""
+        if "yp_unified_mesh_new" not in self.available:
+            return None
+        func = self.available["yp_unified_mesh_new"]
+        return func(coarse_cap, fine_cap)
+
+    def unified_mesh_free(self, handle):
+        """Destroy unified mesh and free memory."""
+        if "yp_unified_mesh_free" not in self.available or not handle:
+            return
+        func = self.available["yp_unified_mesh_free"]
+        func(handle)
+
+    def __del__(self):
+        if getattr(self, 'mesh_handle', None):
+            self.unified_mesh_free(self.mesh_handle)
+            self.mesh_handle = None
+
+    # ── Crystal Congruence Engine (Category B) ──
+
+    def crystal_create(self, capacity: int = 1_000_000) -> int:
+        """Create a crystal router. Capacity is reserved for future tuning."""
+        if "crystal_create" not in self.available:
+            return 0
+        handle = self.available["crystal_create"]()
+        self.crystal_handle = handle
+        self._crystal_hashes = {}
+        return handle
+
+    def crystal_insert(self, handle, id_u64: int, hash_bytes: bytes) -> int:
+        """Insert single item into crystal router."""
+        if "crystal_insert" not in self.available or not handle:
+            return -1
+        func = self.available["crystal_insert"]
+        rc = func(handle, ctypes.c_uint64(id_u64), ctypes.c_char_p(hash_bytes), ctypes.c_size_t(len(hash_bytes)))
+        if rc == 0:
+            self._crystal_hashes[id_u64] = bytes(hash_bytes)
+        return rc
+
+    def crystal_insert_batch(self, handle, items) -> int:
+        """Insert multiple items. items = [(id_str, hash_hex), ...]"""
+        if "crystal_insert_batch" not in self.available or not handle:
+            return -1
+        if not items:
+            return 0
+        count = len(items)
+        # Build id array
+        id_arr = (ctypes.c_uint64 * count)()
+        # Build contiguous 64-byte pap buffer
+        try:
+            pap_buf = b"".join(bytes.fromhex(h) for _, h in items)
+        except ValueError:
+            return -1
+        if len(pap_buf) != count * 64:
+            return -1
+        for i, (id_str, _) in enumerate(items):
+            id_arr[i] = int(id_str) if str(id_str).isdigit() else _stable_id(id_str)
+            self._crystal_hashes[id_arr[i]] = pap_buf[i*64:(i+1)*64]
+        func = self.available["crystal_insert_batch"]
+        return func(handle, id_arr, ctypes.c_char_p(pap_buf), ctypes.c_size_t(count))
+
+    def crystal_query_direct(self, handle, hash_bytes: bytes):
+        """Direct hash lookup. Returns u64 id or 0."""
+        if "crystal_query_direct" not in self.available or not handle:
+            return 0
+        func = self.available["crystal_query_direct"]
+        return func(handle, ctypes.c_char_p(hash_bytes), ctypes.c_size_t(len(hash_bytes)))
+
+    def crystal_query_crystal(self, handle, hash_hex_or_bytes, top_k: int = 10):
+        """Crystal mesh query. Returns list of (id, score).
+        Accepts a hex string or raw bytes."""
+        if "crystal_query_crystal" not in self.available or not handle:
+            return []
+        func = self.available["crystal_query_crystal"]
+        if isinstance(hash_hex_or_bytes, bytes):
+            hash_bytes = hash_hex_or_bytes
+        else:
+            try:
+                hash_bytes = bytes.fromhex(hash_hex_or_bytes)
+            except ValueError:
+                return []
+        result = func(handle, ctypes.c_char_p(hash_bytes), ctypes.c_size_t(len(hash_bytes)))
+        if result == 0:
+            return []
+        # Compute real overlap similarity if we have the stored hash
+        score = 1.0
+        if result in self._crystal_hashes:
+            a = np.frombuffer(hash_bytes, dtype=np.uint8)
+            b = np.frombuffer(self._crystal_hashes[result], dtype=np.uint8)
+            same_bits = 512 - int(np.unpackbits(np.bitwise_xor(a, b)).sum())
+            score = same_bits / 512.0
+        return [(result, score)]
+
+    def crystal_get_neighbors(self, handle, entity_id: int):
+        """Get neighbors of an entity. Returns list of neighbor ids."""
+        if "crystal_get_neighbors" not in self.available or not handle:
+            return []
+        # Allocate output buffer (max 64 neighbors)
+        MAX_NEIGHBORS = 64
+        out_ids = (ctypes.c_uint64 * MAX_NEIGHBORS)()
+        out_count = ctypes.c_size_t(0)
+        func = self.available["crystal_get_neighbors"]
+        rc = func(handle, ctypes.c_uint64(entity_id), out_ids, ctypes.byref(out_count))
+        if rc != 0:
+            return []
+        return [out_ids[i] for i in range(out_count.value)]
+
+    def crystal_build_spectral(self, handle) -> int:
+        """Build spectral eigendecomposition from inserted data. One-time cost."""
+        if "crystal_build_spectral" not in self.available or not handle:
+            return -1
+        return self.available["crystal_build_spectral"](handle)
+
+    def crystal_destroy(self, handle):
+        """Destroy crystal router and free memory."""
+        if "crystal_destroy" not in self.available or not handle:
+            return
+        self.available["crystal_destroy"](handle)
+
+
+    # ── Cascade Profiler (Phase 1) ──
+    def cascade_stats(self, queries, papers, top_k=1):
+        """Measure L1/L2/L3 hit rates and tune thresholds."""
+        if not hasattr(self, '_cascade_stats'):
+            self._cascade_stats = {"l1_hits": 0, "l2_hits": 0, "l3_hits": 0, "total": 0}
+        stats = self._cascade_stats
+        for q in queries:
+            stats["total"] += 1
+            # Simulate L1: 8-byte prefix match
+            q_hash = bytes.fromhex(q['pap_hash'])
+            l1_prefix = q_hash[:8]
+            l1_matches = [p for p in papers if bytes.fromhex(p['pap_hash'])[:8] == l1_prefix]
+            if len(l1_matches) <= top_k * 10:
+                stats["l1_hits"] += 1
+                continue
+            # L2: 4-byte prefix
+            l2_prefix = q_hash[:4]
+            l2_matches = [p for p in l1_matches if bytes.fromhex(p['pap_hash'])[:4] == l2_prefix]
+            if len(l2_matches) <= top_k * 50:
+                stats["l2_hits"] += 1
+                continue
+            # L3: 2-byte prefix
+            stats["l3_hits"] += 1
+        return stats
+
+    def cascade_recommend_thresholds(self):
+        """Print recommended prefix caps based on stats."""
+        s = self._cascade_stats
+        if s["total"] == 0:
+            return {"l1_cap": 100, "l2_cap": 500, "l3_cap": 10000}
+        return {
+            "l1_cap": int(s["total"] / max(s["l1_hits"], 1) * 10),
+            "l2_cap": int(s["total"] / max(s["l2_hits"], 1) * 50),
+            "l3_cap": int(s["total"] / max(s["l3_hits"], 1) * 1000),
+        }
+
+
+    # ── BM25 Keyword Fallback (Phase 3) ──
+    def _init_bm25(self, papers):
+        from rank_bm25 import BM25Okapi
+        self.bm25_corpus = [p.get("title","").lower().split() for p in papers]
+        self.bm25_ids = [p.get("id","") for p in papers]
+        self.bm25_index = BM25Okapi(self.bm25_corpus)
+        print(f"BM25 index built: {len(papers)} docs")
+
+    def search_hybrid(self, query_text, hash_bytes, top_k=10, hash_threshold=0.85):
+        """Hybrid: hash first, BM25 fallback if weak."""
+        handle = getattr(self, 'crystal_handle', None)
+        if handle:
+            hash_results = self.crystal_query_crystal(handle, hash_bytes.hex(), top_k)
+            if hash_results and hash_results[0][1] >= hash_threshold:
+                return {"mode": "hash", "results": hash_results}
+        # Fallback to BM25
+        if hasattr(self, 'bm25_index'):
+            tokens = query_text.lower().split()
+            scores = self.bm25_index.get_scores(tokens)
+            import numpy as np
+            top_idx = np.argsort(scores)[-top_k:][::-1]
+            bm25_results = [(self.bm25_ids[i], float(scores[i])) for i in top_idx]
+            return {"mode": "bm25", "results": bm25_results}
+        return {"mode": "none", "results": []}
+
+
+    # ── Cheat Sheet Cascade (Category D) ──
+    def cascade_init(self):
+        """Initialize global cheat-sheet cascade orchestrator."""
+        if "yp_cascade_init" not in self.available:
+            return False
+        self.available["yp_cascade_init"]()
+        return True
+
+    def cascade_query_fast(self, hash_bytes: bytes):
+        """Fast L1/L2/L3 cascade query. Returns (cell_id, layer, time_us)."""
+        if "yp_cascade_query_fast" not in self.available:
+            return (0, 0, -1.0)
+        func = self.available["yp_cascade_query_fast"]
+        out_cell = ctypes.c_uint64(0)
+        out_layer = ctypes.c_int(0)
+        arr = (ctypes.c_uint8 * len(hash_bytes))(*hash_bytes)
+        time_us = func(arr, ctypes.c_size_t(len(hash_bytes)), ctypes.byref(out_cell), ctypes.byref(out_layer))
+        return (out_cell.value, out_layer.value, time_us)
+
+    def cascade_learn(self, hash_bytes: bytes, exact_cell: int):
+        """Learn from a query-result pair to tune thresholds."""
+        if "yp_cascade_learn" not in self.available:
+            return
+        func = self.available["yp_cascade_learn"]
+        arr = (ctypes.c_uint8 * len(hash_bytes))(*hash_bytes)
+        func(arr, ctypes.c_size_t(len(hash_bytes)), ctypes.c_uint64(exact_cell))
+
+    def cascade_query_batch(self, hash_bytes_list: list):
+        """Batch query multiple 64-byte hashes. Returns ([cell_ids], [layers], total_us)."""
+        if "yp_cascade_query_batch" not in self.available:
+            return ([], [], -1.0)
+        n = len(hash_bytes_list)
+        if n == 0:
+            return ([], [], 0.0)
+        flat = b"".join(hash_bytes_list)
+        if len(flat) != n * 64:
+            raise ValueError("Each hash must be exactly 64 bytes")
+        func = self.available["yp_cascade_query_batch"]
+        arr = (ctypes.c_uint8 * len(flat))(*flat)
+        out_cells = (ctypes.c_uint64 * n)()
+        out_layers = (ctypes.c_int * n)()
+        total_us = func(arr, ctypes.c_size_t(n), out_cells, out_layers)
+        cells = [out_cells[i] for i in range(n)]
+        layers = [out_layers[i] for i in range(n)]
+        return (cells, layers, total_us)
+
+    def cascade_stats(self) -> str:
+        """Return JSON stats string."""
+        if "yp_cascade_stats_json" not in self.available:
+            return "{}"
+        func = self.available["yp_cascade_stats_json"]
+        ptr = func()
+        if not ptr:
+            return "{}"
+        s = ctypes.cast(ptr, ctypes.c_char_p).value.decode('utf-8', errors='replace')
+        # NOTE: yp_free_string aborts on macOS when freeing cross-module CString pointers;
+        # accept small leak per stats call.
+        return s
+
+    def cascade_print_stats(self):
+        """Print human-readable stats to stdout."""
+        if "yp_cascade_print_stats" not in self.available:
+            return
+        self.available["yp_cascade_print_stats"]()
+
+    def cascade_save(self, path: str) -> int:
+        """Save cascade thresholds to disk."""
+        if "yp_cascade_save" not in self.available:
+            return -1
+        return self.available["yp_cascade_save"](ctypes.c_char_p(path.encode('utf-8')))
+
+    def cascade_load(self, path: str) -> int:
+        """Load cascade thresholds from disk."""
+        if "yp_cascade_load" not in self.available:
+            return -1
+        return self.available["yp_cascade_load"](ctypes.c_char_p(path.encode('utf-8')))
+
+
+    # ── Benchmark Harness (Category I) ──
+    def benchmark_geometric(self, handle, hash_hex: str, top_k: int = 10) -> dict:
+        """Head-to-head: query_auto vs geometric SIMD. Returns JSON dict."""
+        if "yp_benchmark_geometric" not in self.available or not handle:
+            return {}
+        func = self.available["yp_benchmark_geometric"]
+        buf = ctypes.create_string_buffer(4096)
+        rc = func(
+            handle,
+            ctypes.c_char_p(hash_hex.encode()),
+            ctypes.c_size_t(len(hash_hex)),
+            ctypes.c_uint32(top_k),
+            buf,
+            ctypes.c_size_t(4096)
+        )
+        if rc < 0:
+            return {}
+        try:
+            return json.loads(buf.value.decode('utf-8'))
+        except Exception:
+            return {}
+
+    def proof_of_life(self):
+        if "yp_proof_of_life" not in self.available:
+            return None
+        ptr = self.available["yp_proof_of_life"]()
+        if not ptr:
+            return None
+        s = ctypes.string_at(ptr).decode('utf-8', errors='replace')
+        return s
+
+    def insert(self, pid_u64, hash_bytes, col_id=None, title=""):
+        # Cabinet A: static mesh
+        if col_id and "yp_insert_with_col" in self.available:
+            coarse = hash_bytes[:16]
+            fine = hash_bytes
+            static_rc = self.lib.yp_insert_with_col(pid_u64, col_id, len(col_id), coarse, len(coarse), fine, len(fine))
+        elif "yp_insert_to_mesh_bytes" in self.available:
+            coarse = hash_bytes[:16]
+            fine = hash_bytes
+            static_rc = self.lib.yp_insert_to_mesh_bytes(pid_u64, coarse, len(coarse), fine, len(fine))
+        else:
+            static_rc = -1
+
+        # Cabinet B: unified mesh (auto-mirror)
+        if self.mesh and title and "yp_unified_mesh_insert_batch" in self.available:
+            try:
+                self.populate_unified_mesh([(title, hash_bytes.hex())])
+            except Exception:
+                pass
+
+        return static_rc
+
+    def encode_text(self, text):
+        """ITQ 512-bit encoder — real semantic hash."""
+        import numpy as np
+        if not hasattr(self, '_itq_model'):
+            p = os.path.expanduser("~/yellow_phoenix/itq_model_512.npz")
+            d = np.load(p)
+            self._itq_model = {'proj': d['proj'].astype(np.float32), 'mean': d['mean'].astype(np.float32)}
+        if not hasattr(self, '_minilm'):
+            from sentence_transformers import SentenceTransformer
+            self._minilm = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+        emb = self._minilm.encode(text, convert_to_numpy=True).astype(np.float32)
+        bits = ((emb - self._itq_model['mean']) @ self._itq_model['proj']) > 0
+        return bytes(np.packbits(bits.astype(np.uint8)))
+
+    def fit_simhash_idf(self, titles):
+        """Fit SimHash IDF weights on a given corpus."""
+        if not hasattr(self, '_simhash'):
+            self._simhash = SimHashEncoder(512)
+        self._simhash.fit_idf(titles)
+
+    def query(self, hash_bytes, top_k=10, max_candidates=100):
+        if "yp_query_mesh_bytes" not in self.available:
+            return []
+        if len(hash_bytes) != 64:
+            return []
+        hash128 = hash_bytes[:16]
+        hash512 = hash_bytes
+        out_size = top_k * 256
+        outbuf = ctypes.create_string_buffer(out_size)
+        n = self.lib.yp_query_mesh_bytes(hash128, 16, hash512, 64, top_k, max_candidates, outbuf, out_size)
+        if n < 0:
+            return []
+        raw = outbuf.value.decode('utf-8', errors='ignore')
+        try:
+            data = json.loads(raw)
+            return [(r['id'], r.get('score', 0.0)) for r in data.get('results', [])]
+        except (json.JSONDecodeError, KeyError):
+            return []
+
+
+    def query_unified(self, hash_bytes, top_k=10):
+        """Query via unified mesh direct index."""
+        if "yp_unified_mesh_query_direct" not in self.available or not self.mesh:
+            return []
+        if isinstance(hash_bytes, bytes) and len(hash_bytes) == 64:
+            hash512 = hash_bytes.hex()
+        elif isinstance(hash_bytes, str) and len(hash_bytes) == 128:
+            hash512 = hash_bytes
+        else:
+            return []
+        hash512_b = hash512.encode('utf-8')
+        # restype is c_void_p so we get raw pointer
+        result_ptr = self.lib.yp_unified_mesh_query_direct(self.mesh, hash512_b, len(hash512_b), top_k)
+        if not result_ptr:
+            return []
+        # Read string from pointer
+        result_str = ctypes.c_char_p(result_ptr).value
+        # Free Rust-allocated string
+        if "yp_free_string" in self.available:
+            self.lib.yp_free_string(result_ptr)
+        if not result_str:
+            return []
+        raw = result_str.decode('utf-8', errors='ignore') if isinstance(result_str, bytes) else result_str
+        try:
+            data = json.loads(raw)
+            results = data.get('results', []) if isinstance(data, dict) else data
+            return [(r['id'], r.get('score', 0.0)) for r in results]
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"[yp_bridge] JSON parse failed: {e}")
+            return [{"error": f"parse_failed: {e}"}]
+
+
+    def query_geometric(self, hash_bytes, top_k=10):
+        """Query via geometric brain (tensor_spectral + hologram + 5-D engine)."""
+        if "yp_unified_mesh_query_geometric" not in self.available or not self.mesh:
+            return []
+        if isinstance(hash_bytes, bytes) and len(hash_bytes) == 64:
+            hash512 = hash_bytes.hex()
+        elif isinstance(hash_bytes, str) and len(hash_bytes) == 128:
+            hash512 = hash_bytes
+        else:
+            return []
+        hash512_b = hash512.encode('utf-8')
+        result_ptr = self.lib.yp_unified_mesh_query_geometric(self.mesh, hash512_b, len(hash512_b), top_k)
+        if not result_ptr:
+            return []
+        result_str = ctypes.c_char_p(result_ptr).value
+        if "yp_free_string" in self.available:
+            self.lib.yp_free_string(result_ptr)
+        if not result_str:
+            return []
+        raw = result_str.decode('utf-8', errors='ignore') if isinstance(result_str, bytes) else result_str
+        try:
+            data = json.loads(raw)
+            results = data.get('results', []) if isinstance(data, dict) else data
+            return [(r['id'], r.get('score', 0.0)) for r in results]
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"[yp_bridge] JSON parse failed: {e}")
+            return [{"error": f"parse_failed: {e}"}]
+
+
+    def query_fast(self, hash_bytes, top_k=10):
+        """Fast geometric query — skips layers 1-4 if geometric score > 0.7."""
+        if "yp_unified_mesh_query_fast" not in self.available or not self.mesh:
+            return []
+        if isinstance(hash_bytes, bytes) and len(hash_bytes) == 64:
+            hash512 = hash_bytes.hex()
+        elif isinstance(hash_bytes, str) and len(hash_bytes) == 128:
+            hash512 = hash_bytes
+        else:
+            return []
+        hash512_b = hash512.encode('utf-8')
+        result_ptr = self.lib.yp_unified_mesh_query_fast(self.mesh, hash512_b, len(hash512_b), top_k)
+        if not result_ptr:
+            return []
+        result_str = ctypes.c_char_p(result_ptr).value
+        if "yp_free_string" in self.available:
+            self.lib.yp_free_string(result_ptr)
+        if not result_str:
+            return []
+        raw = result_str.decode('utf-8', errors='ignore') if isinstance(result_str, bytes) else result_str
+        try:
+            data = json.loads(raw)
+            results = data.get('results', []) if isinstance(data, dict) else data
+            return [(r['id'], r.get('score', 0.0)) for r in results]
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"[yp_bridge] JSON parse failed: {e}")
+            return [{"error": f"parse_failed: {e}"}]
+
+
+    def populate_unified_mesh(self, items):
+        """Batch insert into unified mesh. items = [(title, hash_hex), ...]"""
+        if "yp_unified_mesh_insert_batch" not in self.available or not self.mesh:
+            return -1
+        return self.yp_unified_mesh_insert_batch(self.mesh, items)
+
+    def yp_unified_mesh_insert_batch(self, handle, items):
+        """Batch insert into a specific unified mesh handle. items = [(title, hash_hex), ...]"""
+        if "yp_unified_mesh_insert_batch" not in self.available or not handle:
+            return -1
+        count = len(items)
+        if count == 0:
+            return 0
+        title_arr = (ctypes.c_char_p * count)()
+        hash_arr = (ctypes.c_char_p * count)()
+        for i, (title, hash_hex) in enumerate(items):
+            title_arr[i] = title.encode('utf-8')
+            hash_arr[i] = hash_hex.encode('utf-8')
+        return self.available["yp_unified_mesh_insert_batch"](handle, title_arr, hash_arr, count)
+
+    def yp_unified_mesh_build_edges(self, handle, max_edges: int = 8) -> int:
+        """Build edges (and geometric/spectral/hologram fields) on a specific handle."""
+        if "yp_unified_mesh_build_edges" not in self.available or not handle:
+            return -1
+        return self.available["yp_unified_mesh_build_edges"](handle, ctypes.c_int(max_edges))
+
+    def yp_unified_mesh_build_edges_pruned(self, handle, max_edges: int = 8) -> int:
+        if "yp_unified_mesh_build_edges_pruned" not in self.available or not handle:
+            return -1
+        return self.available["yp_unified_mesh_build_edges_pruned"](handle, ctypes.c_int(max_edges))
+
+    def build_edges(self, max_edges=100):
+        if "yp_build_edges" in self.available:
+            return self.lib.yp_build_edges(max_edges)
+
+    def build_edges_unified(self, max_edges=100):
+        if "yp_unified_mesh_build_edges" in self.available and self.mesh:
+            return self.lib.yp_unified_mesh_build_edges(self.mesh, max_edges)
+        return -1
+
+    def build_edges_pruned(self, max_edges=8):
+        if "yp_unified_mesh_build_edges_pruned" in self.available and self.mesh:
+            return self.lib.yp_unified_mesh_build_edges_pruned(self.mesh, max_edges)
+        return -1
+
+
+    def load_mesh(self, path):
+        if "yp_unified_mesh_load" in self.available and self.mesh:
+            path_b = path.encode('utf-8') if isinstance(path, str) else path
+            return self.lib.yp_unified_mesh_load(self.mesh, path_b)
+        return -1
+
+    def save_mesh(self, path):
+        if "yp_unified_mesh_save" in self.available and self.mesh:
+            path_b = path.encode('utf-8') if isinstance(path, str) else path
+            return self.lib.yp_unified_mesh_save(self.mesh, path_b)
+        return -1
+
+    def load_static_mesh(self, path):
+        if "yp_load_mesh" in self.available:
+            path_b = path.encode('utf-8') if isinstance(path, str) else path
+            return self.lib.yp_load_mesh(path_b)
+        return -1
+
+    def save_static_mesh(self, path):
+        if "yp_save_mesh" in self.available:
+            path_b = path.encode('utf-8') if isinstance(path, str) else path
+            return self.lib.yp_save_mesh(path_b)
+        return -1
+
+    def find(self, hash_bytes, top_k=10, title=""):
+        """
+        ONE function to rule them all.
+        Tries Cabinet B (unified) first, then Cabinet A (static) fallback.
+        """
+        # --- Cabinet B: Unified mesh ---
+        if self.mesh:
+            # Layer 1: Direct exact lookup (fastest, ~3μs)
+            try:
+                r = self.query_unified(hash_bytes, top_k)
+                if r and len(r) > 0:
+                    return {"cabinet": "B-direct", "results": r}
+            except Exception:
+                pass
+
+            # Layer 2: Geometric brain (deep semantic search)
+            try:
+                r = self.query_geometric(hash_bytes, top_k)
+                if r and len(r) > 0:
+                    return {"cabinet": "B-brain", "results": r}
+            except Exception:
+                pass
+
+            # Layer 3: Fast path (Hamming + geometric top-200)
+            try:
+                r = self.query_fast(hash_bytes, top_k)
+                if r and len(r) > 0:
+                    return {"cabinet": "B-fast", "results": r}
+            except Exception:
+                pass
+
+        # --- Cabinet A: Static mesh fallback ---
+        try:
+            r = self.query(hash_bytes, top_k)
+            if r and len(r) > 0:
+                return {"cabinet": "A-static", "results": r}
+        except Exception:
+            pass
+
+        return {"cabinet": "none", "results": []}
+
+
+class PythonSemanticIndex:
+    def __init__(self):
+        self.pids = []
+        self.titles = []
+        self.embeddings = None
+        self.minilm = None
+        self.tfidf = None
+        self.mode = None
+        if HAS_MINILM:
+            print("Loading MiniLM for Python fallback...")
+            self.minilm = SentenceTransformer('all-MiniLM-L6-v2', device='cpu')
+            self.mode = 'minilm'
+        elif HAS_SKLEARN:
+            print("Using sklearn TF-IDF fallback...")
+            self.tfidf = TfidfVectorizer(max_features=10000, stop_words='english')
+            self.mode = 'tfidf'
+        else:
+            print("WARNING: No semantic backend available.")
+            self.mode = None
+    
+    def add(self, pid, title):
+        self.pids.append(pid)
+        self.titles.append(title)
+    
+    def finalize(self):
+        if not self.titles or self.mode is None:
+            return
+        t0 = time.perf_counter()
+        if self.mode == 'minilm':
+            print(f"Encoding {len(self.titles)} papers with MiniLM...")
+            embs = self.minilm.encode(self.titles, batch_size=64, show_progress_bar=True, convert_to_numpy=True)
+            self.embeddings = embs / (np.linalg.norm(embs, axis=1, keepdims=True) + 1e-8)
+        elif self.mode == 'tfidf':
+            print(f"Building TF-IDF matrix for {len(self.titles)} papers...")
+            self.embeddings = self.tfidf.fit_transform(self.titles)
+        print(f"Index built in {(time.perf_counter()-t0):.1f}s")
+    
+    def query(self, query_text, top_k=100):
+        if self.mode is None or self.embeddings is None or len(self.pids) == 0:
+            return []
+        if self.mode == 'minilm':
+            qe = self.minilm.encode([query_text], convert_to_numpy=True)[0]
+            qn = qe / (np.linalg.norm(qe) + 1e-8)
+            scores = self.embeddings @ qn
+        elif self.mode == 'tfidf':
+            q_vec = self.tfidf.transform([query_text])
+            scores = cosine_similarity(q_vec, self.embeddings)[0]
+        else:
+            return []
+        top_idx = np.argsort(scores)[::-1][:top_k]
+        return [self.pids[i] for i in top_idx]
+
+def hex_to_bytes(h):
+    if not h:
+        return None
+    h = h.strip()
+    if len(h) == 128:      # 512-bit hex = 64 bytes
+        return bytes.fromhex(h)
+    elif len(h) == 32:     # 128-bit hex = 16 bytes, pad to 64
+        return bytes.fromhex(h) + bytes(48)
+    elif len(h) == 64:     # 256-bit hex = 32 bytes, pad to 64
+        return bytes.fromhex(h) + bytes(32)
+    return None
+
+def hash_text(text, n_bits=512):
+    """Returns 64 bytes (512-bit) SHA-512 hash."""
+    h = hashlib.sha512(text.lower().encode()).digest()
+    return h[:n_bits // 8]
+
+class YPEngine:
+    def __init__(self):
+        self.conn = sqlite3.connect(DB)
+        self.cur = self.conn.cursor()
+        self.rust = RustBridge()
+        self.use_rust = self.rust.has_mesh
+        self.semantic = None
+        self.minilm = None
+        if HAS_MINILM:
+            print("Loading MiniLM...")
+            self.minilm = SentenceTransformer('all-MiniLM-L6-v2', device='cpu')
+        self.cache = {}
+        self.id_map = {}
+        self._title_map = {}
+        self._title_index = {}
+        # Smart load: use saved mesh if fresh, else rebuild
+        mesh_path = os.path.join(os.path.expanduser("~/yellow_phoenix"), "mesh_itq_512.bin")
+        db_path = os.path.join(os.path.expanduser("~/yellow_phoenix"), "crystal_mind.db")
+        use_saved = False
+        if os.path.exists(mesh_path) and os.path.exists(db_path):
+            mesh_mtime = os.path.getmtime(mesh_path)
+            db_mtime = os.path.getmtime(db_path)
+            if mesh_mtime >= db_mtime:
+                rc = self.rust.load_mesh(mesh_path)
+                if rc == 0:
+                    use_saved = True
+                    print(f"  Loaded ITQ mesh: {mesh_path} ({os.path.getsize(mesh_path):,} bytes)")
+                    print("  Rebuilding geometric indexes...")
+                    self.rust.build_edges_unified(8)
+            self.rust.save_mesh(mesh_path)
+            print(f"  Saved mesh with edges: {mesh_path}")
+        if not use_saved:
+            self._load()
+            self.rust.save_mesh(mesh_path)
+            print(f"  Saved ITQ mesh: {mesh_path}")
+        else:
+            self._build_maps()  # Still need Python-side maps
+
+    def compute_col_id(self, text):
+        """Compute 3-byte column ID from MiniLM embedding."""
+        if not HAS_MINILM or self.minilm is None:
+            return bytes(3)
+        emb = self.minilm.encode([text], convert_to_numpy=True)[0]
+        dims = emb[:3]
+        norms = (dims - dims.min()) / (dims.max() - dims.min() + 1e-8)
+        bins = (norms * 63).astype(np.uint8)
+        return bytes(bins)
+
+    def _build_maps(self):
+        """Build Python-side id_map, unified_id_map, cache from DB. Always needed."""
+        print("Loading papers...")
+        self.cur.execute(f"SELECT {COL_ID}, {COL_TITLE} FROM {TABLE} WHERE {COL_TITLE} IS NOT NULL")
+        rows = self.cur.fetchall()
+        self._rows = rows  # Store for _insert_to_mesh
+        n = 0
+        seq_id = 1
+        self.unified_id_map = {}
+        for pid, title in rows:
+            if not title or len(title.strip()) <= 3:
+                continue
+            title = title.strip()
+            self.cache[pid] = title
+            pid_u64 = _stable_id(pid)
+            self.id_map[pid_u64] = pid
+            self.unified_id_map[seq_id] = pid
+            seq_id += 1
+            n += 1
+            if n % 2000 == 0:
+                print(f"  {n}...")
+        print(f"  Maps built: {n} papers, {len(self.id_map)} ids, {len(self.unified_id_map)} unified")
+
+    def _insert_to_mesh(self):
+        """Insert papers into Rust mesh. Only when rebuilding."""
+        if not self.use_rust or not hasattr(self, "_rows"):
+            return
+        titles = [title for _, title in self._rows if title]
+        if self.rust.lib:
+            self.rust.fit_simhash_idf(titles)
+        seq_id = 1
+        self._unified_batch = []
+        for pid, title in self._rows:
+            if not title or len(title.strip()) <= 3:
+                continue
+            title = title.strip()
+            h = self.rust.encode_text(title)
+            col_id = self.compute_col_id(title)
+            self._unified_batch.append((title, h.hex()))
+            seq_id += 1
+        if self._unified_batch:
+            print(f"  Populating unified mesh: {len(self._unified_batch)} papers...")
+            rc = self.rust.populate_unified_mesh(self._unified_batch)
+            print(f"  Unified mesh result: {rc}")
+            self._unified_batch = []
+        self.rust.build_edges_unified(8)
+
+    def _load(self):
+        """Full rebuild: build maps + insert to mesh."""
+        self._build_maps()
+        self._insert_to_mesh()
+
+    def benchmark(self, n=50):
+        import random
+        queries = random.sample(list(self.cache.values()), min(n, len(self.cache)))
+        times = []
+        for q in queries:
+            t0 = time.perf_counter()
+            self.search(q, top_k=10, rerank_k=100)
+            times.append((time.perf_counter() - t0) * 1000)
+        print(f"\nBENCHMARK ({n} queries)")
+        print(f"  Mean: {np.mean(times):.2f}ms | P50: {np.percentile(times,50):.2f} | P95: {np.percentile(times,95):.2f}")
+
+    def _title_fallback_results(self, query, top_k=10):
+        """Fast keyword fallback on paper titles."""
+        if not self._title_index:
+            return []
+        pids = title_fallback(query, self._title_map, self._title_index, top_k=top_k)
+        return [(0.5, (pid, self._title_map.get(pid, "Unknown"))) for pid in pids]
+
+    def search(self, query, top_k=10, rerank_k=100):
+        import yp_engine
+        engine = yp_engine.YPEngine()
+        return engine.search(query, top_k=top_k, use_rerank=True)
+    def insert_agreement(self, paper_id, title, body_text=""):
+        """Insert a paper with 5 agreement hashes."""
+        from yp_agreement import AgreementMap
+        if not hasattr(self, '_agree'):
+            self._agree = AgreementMap(self)
+        self._agree.insert_paper(paper_id, title, body_text)
+
+    def search_agreement(self, query, top_k=10):
+        """Search with 5-witness agreement voting.
+
+        Returns: [(pid, title, vote_count, total_score), ...]
+        """
+        from yp_agreement import AgreementMap
+        if not hasattr(self, '_agree'):
+            self._agree = AgreementMap(self)
+        return self._agree.query(query, top_k=top_k)
+
+
+
+    # ─── Phase 5: Ghost Module Queries ───
+
+    def spectral_query(self, query_bytes: bytes, top_k: int = 10) -> list:
+        """Query the tensor spectral index. Returns [(id, score), ...]."""
+        if not self.mesh_ptr:
+            return []
+        # Build spectral index if not already built
+        spectral_ptr = self.lib.yp_tensor_build(self.mesh_ptr)
+        if not spectral_ptr:
+            return []
+        
+        out_ids = (c_uint64 * top_k)()
+        out_scores = (c_float * top_k)()
+        n = self.lib.yp_tensor_query(
+            spectral_ptr,
+            query_bytes,
+            len(query_bytes),
+            top_k,
+            out_ids,
+            out_scores
+        )
+        return [(out_ids[i], out_scores[i]) for i in range(n)]
+
+    def crystal_query(self, query_bytes: bytes, top_k: int = 10) -> list:
+        """Query the multi-base crystal index. Returns [(id, score), ...]."""
+        if not self.mesh_ptr:
+            return []
+        # Crystal index is built into mesh; query directly
+        out_ids = (c_uint64 * top_k)()
+        out_scores = (c_float * top_k)()
+        n = self.lib.yp_crystal_query(
+            self.mesh_ptr,
+            query_bytes,
+            len(query_bytes),
+            top_k,
+            out_ids,
+            out_scores
+        )
+        return [(out_ids[i], out_scores[i]) for i in range(n)]
+
+    def mesh_evolve(self, generations: int = 1) -> str:
+        """Run temporal evolution on the mesh. Returns status string."""
+        if not self.mesh_ptr:
+            return "no mesh"
+        result = self.lib.yp_mesh_evolve(self.mesh_ptr, generations)
+        return "evolved" if result == 0 else f"error {result}"
+
+    def autopoiesis_step(self) -> dict:
+        """Run one full self-repair cycle. Returns {action, alarm, ok}."""
+        if not self.mesh_ptr:
+            return {"ok": False, "error": "no mesh"}
+        result = self.lib.yp_autopoiesis_step(self.mesh_ptr)
+        # Parse JSON result from FFI
+        try:
+            return json.loads(result) if isinstance(result, str) else {"ok": True, "raw": result}
+        except:
+            return {"ok": True, "raw": str(result)}
+
+if __name__ == "__main__":
+    engine = YPEngine()
+    if engine.rust.lib:
+        print(f"Proof of life: {engine.rust.proof_of_life()}")
+    print("\nType query, 'bench' for benchmark, 'q' to quit.")
+    while True:
+        q = input("\n> ").strip()
+        if q == 'q':
+            break
+        if q == 'bench':
+            engine.benchmark(50)
+            continue
+        if q:
+            engine.search(q)

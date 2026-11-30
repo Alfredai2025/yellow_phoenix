@@ -1,0 +1,21 @@
+Bootstrap: localimage
+From: base.sif
+
+%post
+    apt-get update && apt-get install -y --no-install-recommends curl build-essential pkg-config && rm -rf /var/lib/apt/lists/*
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+    export PATH="$HOME/.cargo/bin:$PATH"
+    # Crown engine — public repo, pinned tag (the PR-form build)
+    git clone --depth 1 --branch v1.0 https://github.com/Alfredai2025/crown.git /opt/crown-src
+    cd /opt/crown-src && cargo build --release
+    mkdir -p /opt/crown
+    cp target/release/crown target/release/pq_vamana /opt/crown/
+    cp python/fit_prep.py python/fit.py /opt/crown/
+
+%environment
+    export CROWN_BIN=/opt/crown/crown
+    export PQ_VAMANA_BIN=/opt/crown/pq_vamana
+    export YP_DATA_DIR=/tmp/crown_data
+
+%labels
+    crown-vibe-entry v1.0

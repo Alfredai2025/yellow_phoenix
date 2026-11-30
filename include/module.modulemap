@@ -1,0 +1,4 @@
+module YellowPhoenix {
+    umbrella header "YellowPhoenix.h"
+    export *
+}

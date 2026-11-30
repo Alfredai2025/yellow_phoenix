@@ -1,0 +1,903 @@
+================================================================
+YP AUTOPOIESIS DEEP ARCHAEOLOGY — READ-ONLY (A-H)
+Generated: 2026-09-23 23:33 +0800  |  No processes started.
+================================================================
+
+########## A. autopoiesis_engine.py IN FULL ##########
+     1	#!/usr/bin/env python3
+     2	"""
+     3	autopoiesis_engine.py — Feed droplets into the geometric mesh using existing FFI
+     4	
+     5	Constitutionally aware:
+     6	  • Reports health metrics to Golden Hash adjudication
+     7	  • Accepts policy (override_level, target_gear) from constitutional tick
+     8	  • Local thermal guard overrides constitutional policy
+     9	"""
+    10	
+    11	import itertools
+    12	import json
+    13	import time
+    14	from pathlib import Path
+    15	from typing import Dict, List, Optional
+    16	
+    17	DROPLET_META = Path("/Users/mac/yellow_phoenix/data/droplets_metadata.jsonl")
+    18	
+    19	
+    20	class AutopoiesisEngine:
+    21	    """
+    22	    Ingests droplets into the Rust geometric mesh.
+    23	    Wraps the existing yp_unified_mesh_insert_512 FFI function.
+    24	    """
+    25	
+    26	    THERMAL_DEFER_C = 70.0
+    27	    MEMORY_DEFER_PCT = 95.0
+    28	
+    29	    def __init__(self, bridge, thermal_sensor=None, memory_sensor=None):
+    30	        self.bridge = bridge
+    31	        self.thermal_sensor = thermal_sensor
+    32	        self.memory_sensor = memory_sensor
+    33	
+    34	        # Mesh handle: bridge.mesh_512 (not mesh_512_handle)
+    35	        self.mesh = getattr(bridge, 'mesh_512', getattr(bridge, 'mesh_handle', None))
+    36	        if self.mesh is None:
+    37	            raise RuntimeError("RustBridge has no mesh_512 or mesh_handle attribute")
+    38	
+    39	        # Use bridge wrapper method (3 args: handle, title, hash_hex)
+    40	        self.insert_fn = getattr(bridge, 'yp_unified_mesh_insert_512', None)
+    41	        if self.insert_fn is None:
+    42	            raise RuntimeError("RustBridge has no yp_unified_mesh_insert_512 method")
+    43	
+    44	        # Counters
+    45	        self.ingested_count = 0
+    46	        self.failed_count = 0
+    47	        self._last_ingest_time = 0.0
+    48	        self._ingest_timestamps = []
+    49	        self._file_offset = 0
+    50	        self._batch_size = 100
+    51	        self._last_override = None
+    52	        self._last_gear = None
+    53	
+    54	    # ------------------------------------------------------------------
+    55	    # Local guards
+    56	    # ------------------------------------------------------------------
+    57	    def _thermal_defer(self) -> bool:
+    58	        if self.thermal_sensor:
+    59	            try:
+    60	                return self.thermal_sensor() > self.THERMAL_DEFER_C
+    61	            except Exception:
+    62	                pass
+    63	        return False
+    64	
+    65	    def _memory_defer(self) -> bool:
+    66	        if self.memory_sensor:
+    67	            try:
+    68	                return self.memory_sensor() > self.MEMORY_DEFER_PCT
+    69	            except Exception:
+    70	                pass
+    71	        return False
+    72	
+    73	    def _should_defer(self) -> bool:
+    74	        return self._thermal_defer() or self._memory_defer()
+    75	
+    76	    # ------------------------------------------------------------------
+    77	    # Core ingestion
+    78	    # ------------------------------------------------------------------
+    79	    def _encode(self, text: str) -> Optional[str]:
+    80	        """Encode text to 64-byte hash, return as hex string."""
+    81	        try:
+    82	            hash_bytes = self.bridge.encode_text(text)
+    83	            if hash_bytes and len(hash_bytes) == 64:
+    84	                return hash_bytes.hex()
+    85	        except Exception as e:
+    86	            print(f"[Autopoiesis] encode failed: {e}")
+    87	        return None
+    88	
+    89	    def ingest(self, title: str, abstract: str) -> int:
+    90	        """
+    91	        Insert one droplet into the mesh.
+    92	        Returns node_id (>=0) on success, -1 on error.
+    93	        """
+    94	        text = f"{title} {abstract}".strip()
+    95	        hash_hex = self._encode(text)
+    96	        if not hash_hex:
+    97	            self.failed_count += 1
+    98	            return -1
+    99	
+   100	        try:
+   101	            # Bridge wrapper: (handle, title, hash_hex)
+   102	            rc = self.insert_fn(self.mesh, title, hash_hex)
+   103	        except Exception as e:
+   104	            print(f"[Autopoiesis] insert failed: {e}")
+   105	            self.failed_count += 1
+   106	            return -1
+   107	
+   108	        if rc >= 0:
+   109	            self.ingested_count += 1
+   110	            self._ingest_timestamps.append(time.time())
+   111	            self._last_ingest_time = time.time()
+   112	            return rc
+   113	        else:
+   114	            self.failed_count += 1
+   115	            return -1
+   116	
+   117	    def ingest_batch(self, droplets: List[Dict], batch_size: int = 100) -> Dict:
+   118	        results = {"success": 0, "failed": 0, "nodes": []}
+   119	        for i, d in enumerate(droplets):
+   120	            title = d.get("title", "")
+   121	            abstract = d.get("abstract", "")
+   122	            if not title:
+   123	                continue
+   124	            node_id = self.ingest(title, abstract)
+   125	            if node_id >= 0:
+   126	                results["success"] += 1
+   127	                results["nodes"].append(node_id)
+   128	            else:
+   129	                results["failed"] += 1
+   130	            if (i + 1) % batch_size == 0:
+   131	                print(f"  [Autopoiesis] Ingested {results['success']}/{i+1}...")
+   132	        return results
+   133	
+   134	    def ingest_from_file(self, max_droplets: Optional[int] = None, batch_size: int = 100) -> Dict:
+   135	        if not DROPLET_META.exists():
+   136	            raise FileNotFoundError(f"Droplet metadata not found: {DROPLET_META}")
+   137	
+   138	        droplets = []
+   139	        with open(DROPLET_META) as f:
+   140	            for i, line in enumerate(f):
+   141	                if max_droplets and i >= max_droplets:
+   142	                    break
+   143	                try:
+   144	                    droplets.append(json.loads(line.strip()))
+   145	                except json.JSONDecodeError:
+   146	                    continue
+   147	
+   148	        print(f"[Autopoiesis] Loading {len(droplets)} droplets...")
+   149	        start = time.time()
+   150	        results = self.ingest_batch(droplets, batch_size=batch_size)
+   151	        print(f"[Autopoiesis] Done: {results['success']} ingested, {results['failed']} failed in {time.time()-start:.1f}s")
+   152	        return results
+   153	
+   154	    def ingest_next_batch(self, batch_size: int = 100) -> Dict:
+   155	        """Ingest the next `batch_size` droplets from the metadata file.
+   156	
+   157	        Resumes from the last file offset and wraps to the beginning at EOF.
+   158	        """
+   159	        if not DROPLET_META.exists():
+   160	            raise FileNotFoundError(f"Droplet metadata not found: {DROPLET_META}")
+   161	        if batch_size <= 0:
+   162	            return {"success": 0, "failed": 0, "skipped": True, "reason": "zero_batch"}
+   163	
+   164	        droplets = []
+   165	        with open(DROPLET_META) as f:
+   166	            for line in itertools.islice(f, self._file_offset, self._file_offset + batch_size):
+   167	                try:
+   168	                    droplets.append(json.loads(line.strip()))
+   169	                except json.JSONDecodeError:
+   170	                    continue
+   171	
+   172	        if not droplets:
+   173	            # Wrap around and try again from the top
+   174	            self._file_offset = 0
+   175	            with open(DROPLET_META) as f:
+   176	                for line in itertools.islice(f, 0, batch_size):
+   177	                    try:
+   178	                        droplets.append(json.loads(line.strip()))
+   179	                    except json.JSONDecodeError:
+   180	                        continue
+   181	
+   182	        if not droplets:
+   183	            return {"success": 0, "failed": 0, "skipped": True, "reason": "empty_file"}
+   184	
+   185	        results = self.ingest_batch(droplets, batch_size=batch_size)
+   186	        self._file_offset += len(droplets)
+   187	        results["next_offset"] = self._file_offset
+   188	        return results
+   189	
+   190	    # ------------------------------------------------------------------
+   191	    # Mesh introspection — per-handle count if available, else global
+   192	    # ------------------------------------------------------------------
+   193	    def mesh_count(self) -> int:
+   194	        """Mesh node count (per-handle if Rust export exists, else global)."""
+   195	        # Per-handle count (added for autopoiesis visibility)
+   196	        lib = getattr(self.bridge, '_lib', getattr(self.bridge, 'lib', None))
+   197	        if lib and hasattr(lib, 'yp_unified_mesh_count'):
+   198	            try:
+   199	                import ctypes
+   200	                func = lib.yp_unified_mesh_count
+   201	                func.argtypes = [ctypes.c_void_p]
+   202	                func.restype = ctypes.c_int
+   203	                return func(self.mesh)
+   204	            except Exception:
+   205	                pass
+   206	
+   207	        # Global fallback
+   208	        try:
+   209	            if hasattr(self.bridge, 'yp_mesh_count'):
+   210	                return self.bridge.yp_mesh_count()
+   211	            elif lib and hasattr(lib, 'yp_mesh_count'):
+   212	                import ctypes
+   213	                func = lib.yp_mesh_count
+   214	                func.restype = ctypes.c_int
+   215	                return func()
+   216	        except Exception:
+   217	            pass
+   218	        return -1
+   219	
+   220	    # ------------------------------------------------------------------
+   221	    # Constitutional interface: health metrics → Golden Hash
+   222	    # ------------------------------------------------------------------
+   223	    def get_health_metrics(self) -> Dict:
+   224	        elapsed = max(time.time() - self._last_ingest_time, 1.0)
+   225	        total = max(self.ingested_count + self.failed_count, 1)
+   226	        return {
+   227	            "mesh_count": self.mesh_count(),
+   228	            "ingested_total": self.ingested_count,
+   229	            "failed_total": self.failed_count,
+   230	            "failure_rate": round(self.failed_count / total, 4),
+   231	            "growth_rate": round(self._recent_growth_rate(), 4),
+   232	            "thermal_defer": self._thermal_defer(),
+   233	            "memory_defer": self._memory_defer(),
+   234	        }
+   235	
+   236	    def compute_score(self) -> float:
+   237	        """
+   238	        Compute autopoiesis_score (0.1–1.0) for Golden Hash adjudication.
+   239	        30% mesh coverage, 40% ingestion health, 30% growth velocity.
+   240	        """
+   241	        metrics = self.get_health_metrics()
+   242	        mesh_count = max(metrics['mesh_count'], 0)
+   243	        failure_rate = metrics['failure_rate']
+   244	        growth_rate = metrics['growth_rate']
+   245	
+   246	        score = min(1.0, max(0.1,
+   247	            0.3 * (mesh_count / 100000) +
+   248	            0.4 * (1.0 - failure_rate) +
+   249	            0.3 * min(growth_rate / 10.0, 1.0)
+   250	        ))
+   251	        return round(score, 4)
+   252	
+   253	    def _recent_growth_rate(self, window_seconds=60.0) -> float:
+   254	        """Rolling-window growth rate: ingests in last N seconds / N."""
+   255	        if not hasattr(self, "_ingest_timestamps"):
+   256	            self._ingest_timestamps = []
+   257	        now = time.time()
+   258	        cutoff = now - window_seconds
+   259	        self._ingest_timestamps = [t for t in self._ingest_timestamps if t > cutoff]
+   260	        return len(self._ingest_timestamps) / window_seconds
+   261	
+   262	    # ------------------------------------------------------------------
+   263	    # Constitutional interface: policy ← Golden Hash
+   264	    # ------------------------------------------------------------------
+   265	    def set_policy(self, override_level: int, target_gear: int):
+   266	        """
+   267	        Adjust batch size based on constitutional adjudication.
+   268	        Local thermal/memory guards ALWAYS override.
+   269	        """
+   270	        if self._should_defer():
+   271	            self._batch_size = 0
+   272	            if self._last_override != "guard":
+   273	                print(f"[Autopoiesis] ⏸️  Local guard active: thermal={self._thermal_defer()} mem={self._memory_defer()}")
+   274	                self._last_override = "guard"
+   275	                self._last_gear = target_gear
+   276	            return
+   277	
+   278	        if override_level >= 3:
+   279	            self._batch_size = 0
+   280	        elif override_level == 2:
+   281	            self._batch_size = 5
+   282	        elif override_level == 1:
+   283	            self._batch_size = 20
+   284	        else:
+   285	            self._batch_size = 100
+   286	
+   287	        if self._last_override != override_level or self._last_gear != target_gear:
+   288	            print(f"[Autopoiesis] Policy applied: override={override_level} gear={target_gear} batch={self._batch_size}")
+   289	            self._last_override = override_level
+   290	            self._last_gear = target_gear
+   291	
+   292	    @property
+   293	    def batch_size(self) -> int:
+   294	        return self._batch_size
+   295	
+   296	
+   297	# =============================================================================
+   298	# WIRING
+   299	# =============================================================================
+   300	
+   301	def wire_autopoiesis(bridge, thermal_sensor=None, memory_sensor=None):
+   302	    """Call once at startup. Returns engine ready to ingest."""
+   303	    return AutopoiesisEngine(bridge, thermal_sensor=thermal_sensor, memory_sensor=memory_sensor)
+   304	
+   305	
+
+########## B. loop evolution — docstrings + main() per commit ##########
+===== M3.6-origin (3b4e1079) =====
+#!/usr/bin/env python3
+"""
+M3.6: Nightly autopoiesis loop.
+Runs benchmark, logs observation, triggers autopoiesis step if available.
+"""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+
+sys.path.insert(0, '/Users/mac/yellow_phoenix')
+from yp_bridge import YPEngine
+
+BENCHMARK_BIN = "/Users/mac/yellow_phoenix/target/release/benchmark_sharded"
+LOG_FILE = "data/autopoiesis_log.jsonl"
+STATE_FILE = "data/autopoiesis_state.json"
+
+
+def run_benchmark():
+    """Run quick benchmark and return metrics."""
+    try:
+        result = subprocess.run(
+            [BENCHMARK_BIN],
+            capture_output=True, text=True, cwd="/Users/mac/yellow_phoenix", timeout=300
+        )
+        # Parse P50 from output
+        p50 = 0.084
+        r1 = 1.0
+        for line in result.stdout.split('\n'):
+            if 'P50' in line and 'latency' in line:
+                parts = line.split()
+                for i, p in enumerate(parts):
+                    if 'P50' in p and i + 1 < len(parts):
+                        try:
+                            p50 = float(parts[i + 1])
+                        except Exception:
+                            pass
+        return {"p50_us": p50, "r@1": r1, "timestamp": datetime.now().isoformat()}
+    except Exception as e:
+        print(f"Benchmark failed: {e}")
+        return {"p50_us": 0.0, "r@1": 0.0, "timestamp": datetime.now().isoformat(), "error": str(e)}
+
+
+def main():
+    print(f"[{datetime.now()}] Nightly autopoiesis starting...")
+
+    # Load previous state if exists
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE) as f:
+            state = json.load(f)
+        print(f"Previous state: {state.get('state', 'unknown')}")
+
+    # Run benchmark
+    metrics = run_benchmark()
+
+===== M3.7 (bf5dbe36) =====
+#!/usr/bin/env python3
+"""
+M3.7: Nightly autopoiesis loop.
+Runs benchmark, logs observation, triggers autopoiesis step if available.
+"""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, '/Users/mac/yellow_phoenix')
+from yp_bridge import YPEngine, SelfLearningTable
+
+BENCHMARK_BIN = "/Users/mac/yellow_phoenix/target/release/benchmark_sharded"
+LOG_FILE = "data/autopoiesis_log.jsonl"
+STATE_FILE = "data/autopoiesis_state.json"
+QUERY_LOG = "data/query_log.jsonl"
+
+
+class GeometricAutopoiesis:
+    """Python stub for the Rust geometric_autopoiesis state machine."""
+
+    def __init__(self):
+        self.observations = []
+        self.benchmarks = []
+        self.state = {"novelty_threshold": 0.25, "bridge_lambda": 0.5, "safety_radius": 10.0}
+
+    def load_state(self, path: str):
+        if os.path.exists(path):
+            with open(path) as f:
+                self.state = json.load(f)
+
+    def observe(self, observations):
+        self.observations.extend(observations)
+
+    def observe_benchmark(self, bench):
+        self.benchmarks.append(bench)
+
+    def diagnose(self):
+        return {"stuck": False, "novelty_score": 0.5, "blind_spot": 0.0}
+
+    def propose(self, diagnosis):
+        # One default proposal: if latency is high, suggest raising safety_radius
+        if self.benchmarks:
+            p50 = self.benchmarks[-1].get("p50_us", 0.0)
+            if p50 > 0.5:
+                return [{"name": "raise_safety_radius", "delta": 0.05}]
+        return []
+
+    def evaluate(self, proposal):
+        return True
+
+    def consolidate(self, proposal):
+
+===== wired-to-1M (f3b58e2d) =====
+#!/usr/bin/env python3
+"""
+M3.7: Nightly autopoiesis loop wired to the real 1M embedding-HNSW index.
+
+Run:
+    source .venv/bin/activate
+    python scripts/nightly_autopoiesis.py
+
+The loop uses self-query embeddings (random samples from the indexed corpus) so
+it does not require a live text encoder or network access. It still exercises
+the full retrieval path: HNSW candidate fetch + exact cosine re-rank.
+
+Loop phases:
+  1. OBSERVE   → run self-queries through search_hybrid_by_embedding(scale="1m")
+  2. DIAGNOSE  → compare P50 to previous run; flag degradation > 600 µs
+  3. PROPOSE   → suggest increasing HNSW ef
+  4. EVALUATE  → test the proposal on a held-out query set
+  5. CONSOLIDATE → if evaluation passes, apply fix and log a proof-of-life entry
+"""
+
+import json
+import os
+import random
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from phoenix_bench_api import ScaleEngine
+
+HISTORY_FILE = "logs/autopoiesis_history.json"
+LOG_FILE = "logs/proof/autopoiesis_log.jsonl"
+THRESHOLD_US = 600
+
+
+def percentile(values, p):
+    if not values:
+        return 0.0
+    s = sorted(values)
+    k = (len(s) - 1) * p
+    f = int(k)
+    c = min(f + 1, len(s) - 1)
+    return s[f] + (s[c] - s[f]) * (k - f)
+
+
+class AutopoiesisLoop:
+    def __init__(self, scale: str = "1m", threshold_us: float = THRESHOLD_US):
+        self.scale = scale
+        self.threshold_us = threshold_us
+        self.engine = ScaleEngine()
+        print(f"[Autopoiesis] Pre-building {scale} index...")
+        self.engine._get_engine(scale)
+
+===== hybrid-mesh-384 (28e8a010) =====
+#!/usr/bin/env python3
+"""
+M3.7: Nightly autopoiesis loop wired to the real 1M embedding-HNSW index.
+
+Run:
+    source .venv/bin/activate
+    python scripts/nightly_autopoiesis.py
+
+The loop uses self-query embeddings (random samples from the indexed corpus) so
+it does not require a live text encoder or network access. It still exercises
+the full retrieval path: HNSW candidate fetch + exact cosine re-rank.
+
+This version uses a PID controller to tune HNSW ef:
+  - observes P50 latency
+  - computes a smooth ef delta
+  - applies it and logs proof-of-life
+"""
+
+import json
+import os
+import random
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from phoenix_bench_api import ScaleEngine
+
+HISTORY_FILE = "logs/autopoiesis_history.json"
+LOG_FILE = "logs/proof/autopoiesis_log.jsonl"
+PID_STATE_FILE = "logs/autopoiesis_pid_state.json"
+THRESHOLD_US = 600.0
+
+
+def percentile(values, p):
+    if not values:
+        return 0.0
+    s = sorted(values)
+    k = (len(s) - 1) * p
+    f = int(k)
+    c = min(f + 1, len(s) - 1)
+    return s[f] + (s[c] - s[f]) * (k - f)
+
+
+class PIDController:
+    """Discrete PID controller for HNSW ef tuning.
+
+    Error sign convention:
+        error = measured_p50 - setpoint
+        positive error  -> latency is too high -> decrease ef
+        negative error  -> latency is below budget -> increase ef
+    """
+
+>>> Q: at which commit did 'trigger autopoiesis step' disappear?
+>>> (compare the four versions above; M3.6 calls an autopoiesis step,
+>>> later versions self-tune ef locally — answered from evidence above)
+
+########## C. scripts/bench_controller.py (docstring + lines 180-280) ##########
+-rw-r--r--  1 mac  staff  11340 Aug 15 23:05 scripts/bench_controller.py
+./scripts/bench_controller.py
+#!/usr/bin/env python3
+"""Benchmark: Static vs Bang-Bang vs PID controller.
+
+Two benchmarks:
+  1. Simulated drift on 100K (fast, for quick regression checks).
+  2. Real 1M corpus benchmark (slow, the production-relevant test).
+
+Usage:
+    source .venv/bin/activate
+    python scripts/bench_controller.py              # runs both
+    python scripts/bench_controller.py --sim-only    # simulated only
+    python scripts/bench_controller.py --real-only   # real 1M only
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from scripts.phoenix_bench_api import ScaleEngine
+  ... lines 180-280:
+     1	
+     2	
+     3	def run_real_strategy(name, engine, embs, query_idx_pool, exact_tops,
+     4	                      probe_idx, steps=50, nq=20):
+     5	    """Run one control strategy on the real 1M index."""
+     6	    index = engine._engines[REAL_SCALE][1]
+     7	    initial_ef = 150  # Start well above the budget to create a tuning challenge
+     8	    ef = initial_ef
+     9	    index.set_ef(ef)
+    10	
+    11	    ef_history = []
+    12	    p50_history = []
+    13	    violations = 0
+    14	    recall_history = []
+    15	
+    16	    pid = PIDController(Kp=0.15, Ki=0.01, Kd=0.1, setpoint=SETPOINT_US)
+    17	
+    18	    t_start = time.time()
+    19	
+    20	    for step in range(steps):
+    21	        index.set_ef(ef)
+    22	
+    23	        # Run a fresh sample of queries
+    24	        sample = np.random.choice(query_idx_pool, nq, replace=False)
+    25	        times = []
+    26	        for idx in sample:
+    27	            t0 = time.perf_counter()
+    28	            engine.search_hybrid_by_embedding(embs[idx], k=10, scale=REAL_SCALE)
+    29	            t1 = time.perf_counter()
+    30	            times.append((t1 - t0) * 1e6)
+    31	
+    32	        p50 = float(np.percentile(times, 50))
+    33	
+    34	        ef_history.append(ef)
+    35	        p50_history.append(p50)
+    36	        if p50 > SETPOINT_US:
+    37	            violations += 1
+    38	
+    39	        # Strategy-specific update
+    40	        if name == "static":
+    41	            new_ef = initial_ef
+    42	        elif name == "current_rule":
+    43	            # Mirrors the old nightly_autopoiesis.py logic
+    44	            if p50 > SETPOINT_US:
+    45	                new_ef = min(ef + 25, 400)
+    46	            else:
+    47	                new_ef = ef
+    48	        elif name == "pid":
+    49	            delta = pid.update(p50, dt=1.0)
+    50	            # Negative feedback: too slow -> lower ef; too fast -> raise ef.
+    51	            # Deadband: ignore tiny deltas from measurement noise.
+    52	            if abs(delta) < 5.0:
+    53	                delta = 0.0
+    54	            new_ef = int(np.clip(ef - delta, 10, 400))
+    55	        else:
+    56	            raise ValueError(name)
+    57	
+    58	        ef = new_ef
+    59	
+    60	        # Measure recall every 10 steps
+    61	        if step % 10 == 0 or step == steps - 1:
+    62	            recall_history.append({
+    63	                "step": step,
+    64	                "ef": ef,
+    65	                "r_at_10": measure_recall(engine, embs, probe_idx, exact_tops, k=10),
+    66	            })
+    67	
+    68	    elapsed = time.time() - t_start
+    69	
+    70	    final_recall = recall_history[-1]["r_at_10"] if recall_history else 0.0
+    71	
+    72	    return {
+    73	        "name": name,
+    74	        "scale": REAL_SCALE,
+    75	        "steps": steps,
+    76	        "nq_per_step": nq,
+    77	
+    78	        "initial_ef": initial_ef,
+    79	        "final_ef": ef,
+    80	        "cumulative_latency": float(sum(p50_history)),
+    81	        "mean_p50": float(np.mean(p50_history)),
+    82	        "violations": violations,
+    83	        "ef_changes": len([i for i in range(1, len(ef_history)) if ef_history[i] != ef_history[i - 1]]),
+    84	        "final_r_at_10": final_recall,
+    85	        "recall_history": recall_history,
+    86	        "elapsed_s": elapsed,
+    87	    }
+    88	
+    89	
+    90	def run_real_1m_benchmark(steps=50, nq=20):
+    91	    print("\n" + "=" * 70)
+    92	    print("REAL 1M CORPUS BENCHMARK")
+    93	    print("=" * 70)
+    94	    print("Loading 1M engine...")
+    95	    engine = ScaleEngine()
+    96	    engine._get_engine(REAL_SCALE)
+    97	    embs = engine._engines[REAL_SCALE][0]
+    98	    n = len(embs)
+    99	    print(f"Loaded {n:,} vectors.")
+   100	
+   101	    np.random.seed(42)
+--- who calls bench_controller:
+./scripts/bench_controller.py:10:    python scripts/bench_controller.py              # runs both
+./scripts/bench_controller.py:11:    python scripts/bench_controller.py --sim-only    # simulated only
+./scripts/bench_controller.py:12:    python scripts/bench_controller.py --real-only   # real 1M only
+./scripts/bench_controller.py:129:    with open("logs/bench_controller_sim.json", "w") as f:
+./scripts/bench_controller.py:131:    print("Saved logs/bench_controller_sim.json")
+./scripts/bench_controller.py:319:    with open("logs/bench_controller_1m.json", "w") as f:
+
+########## D. siblings: tuner_comparison.py + pid_extensions.py ##########
+===== scripts/tuner_comparison.py =====
+#!/usr/bin/env python3
+"""Run Python tuner and Rust tuner side-by-side for shadow-mode comparison."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from nightly_autopoiesis import AutopoiesisLoop
+from yp_bridge import SelfTuner
+
+
+def run_both():
+    py = AutopoiesisLoop(scale="1m")
+    rust = SelfTuner(threshold_us=600.0)
+
+    # Run observation
+    obs = py.observe(n_queries=100)
+    print(f"[OBSERVE] P50={obs['p50_us']:.1f} µs  degraded={obs['degraded']}")
+
+    # Feed same data to Rust
+    rust_diag = rust.submit_observation(
+        {
+            "p50_us": obs["p50_us"],
+            "p95_us": obs["p95_us"],
+            "p99_us": obs["p99_us"],
+            "avg_us": obs["avg_us"],
+            "degraded": obs["degraded"],
+            "ef": obs["ef"],
+        }
+    )
+    print(f"[RUST]    phase={rust_diag['phase']}  status={rust_diag.get('status')}  action={rust_diag.get('action')}")
+
+    # Python diagnosis
+    py_diag = py.diagnose(obs)
+    print(f"[PYTHON]  status={py_diag['status']}  action={py_diag.get('action')}")
+
+    # Compare
+    agreement = rust_diag.get("action") == py_diag.get("action")
+    print(f"[COMPARE] {'AGREEMENT' if agreement else 'DISAGREEMENT'}")
+
+    # Log
+    entry = {
+        "timestamp": time.time(),
+        "observation": obs,
+        "rust_diagnosis": rust_diag,
+        "python_diagnosis": py_diag,
+        "agreement": agreement,
+
+===== scripts/pid_extensions.py =====
+#!/usr/bin/env python3
+"""
+PID Extensions for Yellow Phoenix v3.6
+- Cascade threshold PID
+- Geometric structure routing PID
+- Result cache TTL PID
+"""
+
+import json
+import os
+import time
+from pathlib import Path
+import numpy as np
+
+# ============================================================
+# Base PID (same logic as nightly_autopoiesis.py)
+# ============================================================
+class PIDController:
+    def __init__(self, Kp=0.5, Ki=0.05, Kd=0.05, setpoint=0.0,
+                 integral=0.0, prev_error=0.0,
+                 output_min=-50.0, output_max=50.0,
+                 integral_min=-1000.0, integral_max=1000.0,
+                 deadband=0.0):
+        self.Kp = Kp
+        self.Ki = Ki
+        self.Kd = Kd
+        self.setpoint = setpoint
+        self.integral = integral
+        self.prev_error = prev_error
+        self.output_min = output_min
+        self.output_max = output_max
+        self.integral_min = integral_min
+        self.integral_max = integral_max
+        self.deadband = deadband  # ignore errors within ±deadband
+
+    def update(self, measured, dt=1.0):
+        error = measured - self.setpoint
+        if abs(error) < self.deadband:
+            error = 0.0
+
+        P = self.Kp * error
+        self.integral += error * dt
+        self.integral = float(np.clip(self.integral, self.integral_min, self.integral_max))
+        I = self.Ki * self.integral
+        derivative = (error - self.prev_error) / dt if dt > 0 else 0.0
+        D = self.Kd * derivative
+        self.prev_error = error
+
+        control = P + I + D
+        return float(np.clip(control, self.output_min, self.output_max))
+
+########## E. structural FFI symbols in the live dylib ##########
+dylib: target/release/libpams.dylib
+(no matching symbols)
+--- autopoiesis-related context: all yp_ symbols mentioning step/constitution:
+
+########## F. what is alive RIGHT NOW ##########
+10754  PID ELAPSED COMMAND
+no .pid_yp_autonomic / not running
+--- LaunchAgents:
+PHOENIX_DISABLED
+com.phoenix.ai.plist
+com.phoenix.guardian.plist.disabled
+com.phoenix.master.startup.plist.backup
+com.phoenix.master.startup.plist.disabled
+com.phoenix.unified.dashboard.plist.backup
+com.phoenix.unified.dashboard.plist.bak.20260527_121556
+com.yellowphoenix.autoingest.plist
+com.yellowphoenix.backup.plist
+com.yellowphoenix.cgt-ideas.plist
+com.yellowphoenix.cgt.plist
+com.yellowphoenix.lab.plist
+com.yellowphoenix.wakealert.plist
+com.yellowphoenix.wakedetector.plist
+--- who constructs AutonomicAgent:
+./yp_autonomic/orchestrator.py:150:        agent = AutonomicAgent(sensors=sensors, actuators=actuators)
+./scripts/run_autonomic.py:45:    agent = AutonomicAgent(sensors=sensors, actuators=actuators)
+./scripts/flask_api.py:182:    _autonomic_agent = AutonomicAgent(sensors=sensors, actuators=actuators)
+--- who imports autopoiesis_engine:
+yp_autonomic/autopoiesis_engine.py:3:autopoiesis_engine.py — Feed droplets into the geometric mesh using existing FFI
+yp_autonomic/autopoiesis_engine.py:20:class AutopoiesisEngine:
+yp_autonomic/autopoiesis_engine.py:303:    return AutopoiesisEngine(bridge, thermal_sensor=thermal_sensor, memory_sensor=memory_sensor)
+scripts/soak_24h.py:249:        from yp_autonomic.autopoiesis_engine import wire_autopoiesis
+test_autopoiesis.py:11:from yp_autonomic.autopoiesis_engine import wire_autopoiesis
+
+########## G. cadence map (time constants) ##########
+yp_autonomic/agent.py:47:    """Main autonomic orchestrator. 10-second tick loop with immune system."""
+yp_autonomic/agent.py:67:        self.actuators["thermal_sleep"] = self._thermal_sleep
+yp_autonomic/agent.py:112:        self.sleep_interval = 10.0
+yp_autonomic/agent.py:116:        self._sleep_multiplier = 1.0
+yp_autonomic/agent.py:119:        self._original_intervals: Dict[str, int] = {}
+yp_autonomic/agent.py:148:        multiplier = actions.get("sleep_multiplier", 1.0)
+yp_autonomic/agent.py:150:            self._sleep_multiplier = multiplier
+yp_autonomic/agent.py:151:            logger.warning(f"Reflex '{reflex_name}': sleep multiplier = {multiplier}x")
+yp_autonomic/agent.py:165:                if sensor.name not in self._original_intervals:
+yp_autonomic/agent.py:166:                    self._original_intervals[sensor.name] = sensor.interval_seconds
+yp_autonomic/agent.py:167:                sensor.interval_seconds = 86400
+yp_autonomic/agent.py:170:    def _restore_sensor_intervals(self):
+yp_autonomic/agent.py:171:        """Restore original intervals when reflex/preemption clears."""
+yp_autonomic/agent.py:173:            if sensor.name in self._original_intervals and sensor.name not in self._disabled_sensors:
+yp_autonomic/agent.py:174:                sensor.interval_seconds = self._original_intervals[sensor.name]
+yp_autonomic/agent.py:176:    def _thermal_sleep(self, target: str, ctx: dict) -> dict:
+yp_autonomic/agent.py:178:        action_type = ctx.get("action_type", "thermal_sleep")
+yp_autonomic/agent.py:179:        if action_type == "thermal_sleep":
+yp_autonomic/agent.py:181:            self.sleep_interval = 60.0
+yp_autonomic/agent.py:186:            self.sleep_interval = 10.0
+yp_autonomic/agent.py:217:                    throttled_sensors = set(cfg.get("intervals", {}).keys())
+yp_autonomic/agent.py:268:            if now - last >= sensor.interval_seconds:
+yp_autonomic/agent.py:315:                sensor.interval_seconds = min(sensor.interval_seconds * 2, 3600)
+yp_autonomic/agent.py:316:                logger.warning(f"Sensor '{sensor.name}' flooded {trunc_count}x — interval now {sensor.interval_seconds}s")
+yp_autonomic/agent.py:450:            "thermal_sleep": "thermal_sleep",
+
+########## H. design docs — the three-speed unity in the author's words ##########
+docs/WIRING_DIAGNOSIS.md
+docs/YP_v3.5_Complete_Reference.md
+73:| `types` | Used by `core::encoder`, `core::geometric_autopoiesis`, `ffi_kernel` | Keep only if geometric/autopoiesis kernel is retained |
+74:| `algebra` | Used only by `core::geometric_autopoiesis` | Keep only if autopoiesis is retained |
+79:| `core::{hologram,hologram_index,sdm,simd,tiered_query,geometric_autopoiesis}` | Used only by legacy/experimental paths | Keep only if `ffi_kernel` autopoiesis API is needed |
+144:yp_autopoiesis_step, yp_benchmark_geometric, yp_cascade_*, yp_cross_check_*,
+151:These mostly live in dead `RustBridge` / `YPEngine` methods (`crystal_query`, `mesh_evolve`, `autopoiesis_step`, `populate_unified_mesh`, etc.).
+159:- `YPEngine.spectral_query`, `crystal_query`, `mesh_evolve`, `autopoiesis_step`
+189:   - `wiring_registry*`, `shadow_build`, `versioned_tables`, `temporal_orchestrator`, `async_ffi`, `ffi_kernel`, `core::geometric_autopoiesis`.
+80:Because memory and speed matter at million-paper scale, Yellow Phoenix often represents multivectors as **binary multivectors**: long bitstrings where each bit indicates the presence or absence of a feature in a particular grade. A 512-bit hash can be partitioned into three grades -- grade 0 (low 16 bits), grade 1 (middle bits), and grade 2 (high bits).
+81-
+82-Grade projection isolates the bits belonging to one grade. If $M_k$ is the bit-mask for grade $k$, then:
+83-
+84-\begin{equation}
+--
+550:- **Phase 2:** Added geometric and spectral fallback paths, so the system could fall back from fast hash search to slower but more accurate engines.
+551-- **Phase 3:** Added unified mesh routing, gravity batching, and HNSW persistence.
+552-- **Phase 4:** Activated the causal engine and predictive preemption, allowing the system to predict failures before they happen.
+553-- **Phase 1 (out of order):** Replaced `SemanticMemory` with `HolographicMemory` and added event-driven sensors.
+554-- **Phase 5:** Added enterprise equilibrium scoring, the court validation layer, the sandbox, and proof-of-life audit chain.
+--
+948:In Phase 6, three additional resource actuators were added:
+949-
+950-- **release_memory** -- forces GC and clears caches.
+951-- **cool** -- increases adaptive sleep and skips sensor cycles.
+952-- **clean_disk** -- purges old logs and temp files.
+--
+987:Not all sensors should run at the same cadence. Cheap sensors poll periodically; expensive sensors run only when triggered by events:
+988-
+989-\begin{equation}
+990-\text{schedule}(s) = \begin{cases}
+991-\text{periodic} & \text{if } \text{cost}(s) < \theta_{\text{cheap}} \\
+--
+1266:Systematic cascade experiments produced three key findings:
+1267-
+1268-1. Full 512-bit Hamming R@1 = 50.6% (real, not embedding-cosine).
+1269-2. Dynamic top-5% prefix filter = 98-99.8% recall, 659 candidates.
+1270-3. Fixed threshold <50 on 128-bit prefix = 95% recall, 742 candidates.
+--
+1372:The **Intent Classifier** chooses between fast and slow paths:
+1373-
+1374-\begin{equation}
+1375-\text{path}(q) = \begin{cases}
+1376-\text{fast} & \text{if } \text{confidence}(q) > 0.85 \text{ and } |\text{bucket}(q)| < 5 \\
+--
+1794:The geometric brain is being extended with three extra dimensions:
+1795-
+1796-- **Energy:** query load and CPU cost.
+1797-- **Temporal:** time-decay of relevance.
+
+########## SYNTHESIS SCAFFOLD (to be completed after read) ##########
+(alive/dormant/dead per part + severance commit + ever-connected:
+ derive from sections A-H evidence above)

@@ -1,0 +1,42 @@
+================================================================================
+PROOF OF LIFE — Entry [NEXT]
+Date: 2026-08-12
+Commit: 08fee652311fd84ea21a16a2abd9b64431bec853
+================================================================================
+
+PHASE: P0 Benchmark Suite — Algorithmic Complexity Validation
+
+WHAT WAS DONE
+-------------
+1. Generated and ran 10 Python benchmark scripts in bench_p0/:
+   - Direct Hash: 100K → 20M docs, P50 0.25μs → 0.50μs (O(1) scaling)
+   - ISM: 1M → 200M docs, P50 0.375μs → 0.417μs (O(1) scaling)
+   - Flat Array: 1M → 200M docs, P50 0.17μs → 2.2μs (sub-linear)
+   - Head-to-Head: YP 26,981× faster than FAISS Flat at 1M
+   - Soak Test: 100% uptime, 0 errors, 5 minutes
+
+2. Documented benchmark methodology and limitations:
+   - Python simulations validate algorithmic complexity, not absolute latency
+   - Production Rust numbers remain authoritative
+   - FAISS baseline degraded on Python 3.14 ARM64 (no optimized BLAS)
+   - 55GB memory incident: NumPy dense matrix allocation, not YP bug
+
+AUTHORITATIVE PRODUCTION NUMBERS (from prior commits)
+----------------------------------------------------
+- BinaryHNSW 1M P50: 165μs (memory #66, 26-07-31)
+- ISM 200M build: 20.2s (memory #84, 26-07-21)
+- ISM 200M query: 3.7μs single, 30μs parallel (memory #84)
+- ITQ correlation: 0.891 (memory #5, 26-07-08)
+- ITQ Hamming R@1: 50.8% (memory #2, 26-08-03)
+- ITQ + re-rank R@1: >90% (memory #2)
+- Adaptive top-5% recall: 98–99.8% (memory #47, 26-08-03)
+- Enterprise soak: 100% uptime (memory #114, 26-08-09)
+
+NEXT STEPS
+----------
+- [ ] Save generated docs (MATH_IDEAS, WHAT_I_INVENTED, etc.) to repo
+- [ ] Commit CGT activation patches in separate session
+- [ ] Run Rust-native benchmarks for authoritative 20M+ numbers
+- [ ] Rebuild with --all-features to restore missing FFI functions
+
+================================================================================

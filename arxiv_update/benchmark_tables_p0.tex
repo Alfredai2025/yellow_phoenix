@@ -1,0 +1,106 @@
+% Yellow Phoenix P0 Benchmark Tables (v2 — with recall)
+% Based on bench_p0/benchmark_results_clean.txt and logs/bench_arxiv1m_embedding_hnsw_m16.json
+% Machine: Apple M3 Pro, 18 GB RAM
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{caption}
+\usepackage{xcolor}
+
+\begin{document}
+
+\begin{table}[h]
+\centering
+\caption{\textbf{BinaryHNSW on real arXiv 1M} (M=16, ef\_construction=200). The production accuracy engine. At ef\_search=50 the engine matches the v5 draft headline of $\sim$481\,$\mu$s with 99\% R@1.}
+\label{tab:binaryhnsw-1m}
+\begin{tabular}{ccrrrrr}
+\toprule
+\textbf{ef\_search} & \textbf{Build (s)} & \textbf{P50 ($\mu$s)} & \textbf{P95 ($\mu$s)} & \textbf{R@1} & \textbf{R@5} & \textbf{R@10} \\
+\midrule
+30 & 244.4 & 441.5 & 696.4 & 99.0\% & 98.6\% & 98.3\% \\
+40 & 244.4 & 446.4 & 687.6 & 99.0\% & 98.7\% & 98.7\% \\
+50 & 244.4 & 481.2 & 699.6 & 99.0\% & 98.8\% & 99.0\% \\
+100 & 244.4 & 944.1 & 1560.7 & 99.0\% & 99.0\% & 99.2\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Flat hash / ISM speed vs. recall. Latency is O(1) and sub-microsecond, but recall is too low for standalone semantic retrieval. These engines act as fast filters in the hybrid pipeline.}
+\label{tab:flat-hash-recall}
+\begin{tabular}{lcrrrr}
+\toprule
+\textbf{Engine / Data} & \textbf{Scale} & \textbf{P50 ($\mu$s)} & \textbf{R@1} & \textbf{R@5} & \textbf{R@10} \\
+\midrule
+YP Direct Hash (synthetic) & 100K & 0.25 & $\sim$0\% & $\sim$0\% & $\sim$0\% \\
+YP Direct Hash (synthetic) & 1M & 0.375 & $\sim$0\% & $\sim$0\% & $\sim$0\% \\
+Static ITQ (real arXiv) & 100K & --- & 18.0\% & --- & 34.0\% \\
+MiniLM+ITQ (real arXiv) & 100K & --- & 54.5\% & --- & 72.0\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{YP BinaryHNSW vs. FAISS HNSW at 100K vectors. YP uses 9.4$\times$ less memory and builds 2.5$\times$ faster; recall is lower at the same ef configuration.}
+\label{tab:binaryhnsw-vs-faiss-100k}
+\begin{tabular}{lcrrrr}
+\toprule
+\textbf{Engine} & \textbf{P50 ($\mu$s)} & \textbf{P95 ($\mu$s)} & \textbf{R@10} & \textbf{Build (s)} & \textbf{Memory (MB)} \\
+\midrule
+FAISS HNSW & 431.0 & 550.1 & 99.98\% & 52.5 & 172.4 \\
+YP BinaryHNSW & 115.4 & 137.7 & 42.94\% & 20.8 & 18.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{HNSW384 + exact cosine re-rank. Binary HNSW retrieves top-50 candidates; full embeddings re-rank to near-exact R@1.}
+\label{tab:hnsw384-rerank}
+\begin{tabular}{lcrr}
+\toprule
+\textbf{Scale} & \textbf{HNSW384 P50 ($\mu$s)} & \textbf{+Rerank projected ($\mu$s)} & \textbf{R@1} \\
+\midrule
+100K & 55 & 12,737 (Python) / 105 (projected native) & 99.6\% \\
+1M & --- & 656.5 (Python HNSW+rerank) & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Real arXiv corpus benchmark (12,680 papers, 1,000 self-queries). YP Direct is the O(1) identity path; recall is perfect by construction on self-queries.}
+\label{tab:real-13k}
+\begin{tabular}{lcccr}
+\toprule
+\textbf{Engine} & \textbf{Build (s)} & \textbf{P50 ($\mu$s)} & \textbf{QPS} & \textbf{R@1} \\
+\midrule
+YP Direct      & 0.013 & 1.09  & 917,011  & 1.000 \\
+YP Crystal     & 0.013 & 1.04  & 963,855  & 1.000 \\
+FAISS HNSW     & 0.333 & 18.09 & 55,266   & 1.000 \\
+FAISS Flat IP  & 0.001 & 10.55 & 94,806   & 1.000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{ISM scaling. O(1) exact lookup validated to 200M documents.}
+\label{tab:ism-scaling}
+\begin{tabular}{lcrrr}
+\toprule
+\textbf{Scale} & \textbf{Build (s)} & \textbf{P50 ($\mu$s)} & \textbf{P99 ($\mu$s)} & \textbf{QPS} \\
+\midrule
+1M docs   & 0.6  & 0.375 & 1.208  & 2,368,790 \\
+10M docs  & 3.3  & 0.417 & 1.292  & 1,982,873 \\
+100M docs & 29.4 & 0.458 & 1.583  & 1,500,046 \\
+200M docs & 67.1 & 0.417 & 25.085 & 494,973 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-07-18T12:55:35",
+  "label": "synthetic vectors, scaling only",
+  "n_vectors": 100000,
+  "vector_bytes": 32,
+  "build_time_s": 1.87,
+  "p50_latency_us": 0.54,
+  "p99_latency_us": 0.67,
+  "peak_ram_mb": 86,
+  "throughput_per_sec": 53382.0,
+  "checkpoints": [
+    {
+      "inserted": 100000,
+      "build_sec": 1.86,
+      "p50_us": 0.58,
+      "p99_us": 0.71,
+      "peak_ram_mb": 86,
+      "avg_batch_ms": 1861.0
+    }
+  ]
+}

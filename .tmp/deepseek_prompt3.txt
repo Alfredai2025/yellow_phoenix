@@ -1,0 +1,46 @@
+You are continuing the CGT v2 build for Yellow Phoenix.
+
+What is already built:
+- Rust score ABI in src/cgt_score.rs: trait CgtScoreOperator, static dispatch, FFI yp_cgt_score.
+- Operators: hamming, fisher_weighted_hamming, prefixweightedhamming.
+- Python validation harness against FAISS IndexFlatIP on 13,166 papers.
+- Operator lifecycle: dormant → shadow → human_approve → canary → active.
+- Consolidated daemon cgt_v2/cgt_daemon.py (build/validate/loop).
+- Live integration in yp_engine.py behind YP_USE_CGT=1.
+- DeepSeek/SiliconFlow API access via OPENAI_API_BASE=https://api.siliconflow.com/v1 and model deepseek-ai/DeepSeek-V4-Pro.
+
+We need to build the remaining pieces:
+
+1. Hopfield associative-memory operator
+   - Must implement CgtScoreOperator in src/cgt_score.rs.
+   - Goal: take a possibly noisy query hash, run a few Hopfield update steps to denoise it, then score candidates by Hamming similarity to the relaxed query.
+   - Design decision: how to store the weight matrix? The corpus has 13,166 hashes of 512 bits. Precomputing a 512×512 Hebbian weight matrix offline and embedding it as a const is possible (≈1M f32 ≈ 4 MB). Is that the best approach, or should weights be computed from the candidate set at runtime, or from a subsample?
+   - Provide the Rust code for the operator, an offline Python script to compute and emit the weight matrix as a Rust const, and the exact file modifications needed.
+
+2. Lyapunov encoder-stability monitor
+   - This is not a scorer; it monitors whether the encoder is chaotic.
+   - Design a Python module cgt_v2/lyapunov_monitor.py that:
+     - Takes a query string.
+     - Encodes it with yp_engine's ONNX MiniLM to get the query hash.
+     - Perturbs the query text (word dropout, character noise, synonym swap) and re-encodes.
+     - Measures Hamming distance between original and perturbed hashes.
+     - Computes λ = log(hamming_distance + 1) / perturbation_bits.
+     - Flags encoder as unstable if λ exceeds a threshold.
+   - Provide integration with cgt_v2/validation_harness.py or yp_engine.py so it can run on the test query set and report average λ.
+
+3. Auto score-body generation via DeepSeek API
+   - We want a function auto_generate_score_body(theorem_a, theorem_b, math_domain) that calls the SiliconFlow deepseek-ai/DeepSeek-V4-Pro API and returns a Rust score_body string suitable for cgt_v2/phase6_codegen.py generate_score_operator().
+   - Provide the prompt, how to parse the response (e.g., extract a code block), safety checks (must compile, no unsafe), and how to wire it into cgt_v2/cgt_daemon.py loop so the daemon can propose new operators from theorem pairs.
+
+4. Adversarial validation additions
+   - Extend cgt_v2/validation_harness.py to include adversarial queries:
+     - zero hash
+     - random hash
+     - bit-flipped query hash (1%, 5%, 10% bits)
+     - extreme popcount (all zeros / all ones)
+   - Report max score, min score, and whether scores remain finite.
+
+5. Cross-corpus validation sketch
+   - How would we test operators on a held-out subset or synthetic distribution shift using the existing 13k corpus? Provide a lightweight design.
+
+Be concrete. Provide file paths, function signatures, code blocks, and exact integration steps. Accuracy is the top priority; avoid unsafe Rust and do not auto-promote operators to live traffic.

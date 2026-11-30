@@ -1,0 +1,65 @@
+% Yellow Phoenix — Mobile-scale baseline tables (Gap #11)
+% Mac baselines: scripts/bench_mac_baselines_889k.py -> benchmark_results/mac_baselines_889k_20260903_220210.json
+% MUSE: arXiv:2511.19192 (ACM MM '26). YP: on-device Complete Test 2026-09-03.
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{caption}
+
+\begin{document}
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Server-class ANN baselines at 889K vectors} (M3 Pro, 18\,GB, d=384 float32; 256 held-out seeded queries; GT = FAISS flat exact top-10). Raw: \texttt{mac\_baselines\_889k\_20260903\_220210.json}.}
+\label{tab:mac-baselines-889k}
+\begin{tabular}{lcrrr}
+\toprule
+\textbf{Engine} & \textbf{ef} & \textbf{P50 ($\mu$s)} & \textbf{R@10} & \textbf{Build (s)} \\
+\midrule
+FAISS flat  & --- & 11{,}286 & 100.0\% & 0.4 \\
+FAISS HNSW  & 16  & 20       & 97.5\%  & $\sim$120 \\
+FAISS HNSW  & 64  & 46       & 99.7\%  & $\sim$120 \\
+FAISS HNSW  & 512 & 278      & 99.9\%  & $\sim$120 \\
+hnswlib     & 16  & 28       & 97.1\%  & $\sim$154 \\
+hnswlib     & 64  & 71       & 99.5\%  & $\sim$154 \\
+hnswlib     & 512 & 378      & 99.9\%  & $\sim$154 \\
+\midrule
+YP BinaryHNSW (ITQ-512) & 64 & 95.5 & 99.6\% R@1 float-GT / 77.7\% gt5\_in\_ham10 & 260.9 \\
+YP BinaryHNSW (ITQ-512) & 512 & 571.3 & 99.6\% R@1 float-GT / 77.9\% gt5\_in\_ham10 & 260.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{\textbf{On-device vector search at scale}. MUSE (MM '26): Snapdragon 8 Elite, IVF on Hexagon NPU, FP32 storage / FP16 compute, d=1024. YP (this work): iPhone 16, BinaryHNSW over ITQ-512 codes, mmap'd. Per-doc memory includes the full index; MUSE/HNSW figures are resident float32.}
+\label{tab:mobile-scale}
+\begin{tabular}{lccrrr}
+\toprule
+\textbf{System} & \textbf{Max docs} & \textbf{Warm p50} & \textbf{R@1} & \textbf{B/doc} & \textbf{Notes} \\
+\midrule
+MUSE (Snapdragon 8 Elite) & 889K & --- & --- & $\geq$4{,}096 (FP32) & IVF+NPU; HNSW baselines exhaust RAM at high recall \\
+YP BinaryHNSW (iPhone 16) & \textbf{5.1M} & \textbf{1.13 ms} & 99\% & \textbf{620} & mmap; 10M validated (load 3.2\,s, RSS 2.4\,GB) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{\textbf{YP retrieval quality at 5.1M} (two independent evals). Index-space: seeded indexed-hash queries, exclude-self/perturb, n=100, device. Natural-query: 65 MiniLM-L6 text queries, GT = exact float cosine top-10, Mac single pass.}
+\label{tab:yp-quality-5m}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Query type} & \textbf{R@1} & \textbf{gt5\_in\_ham10} & \textbf{Source} \\
+\midrule
+Indexed hash, exclude-self (ef=400) & 98.0\% & --- & device \\
+Indexed hash, 50-bit perturb (ef=400) & 99.0\% & --- & device \\
+Natural text (MiniLM) & 56.9\% & 80.6\% & Mac exact-GT \\
+Float-GT preservation (n=256) & 100.0\% & 78.7\% & Mac exact pass \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

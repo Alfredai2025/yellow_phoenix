@@ -1,0 +1,4 @@
+[package]
+name = "rand"
+version = "0.8.99"
+edition = "2021"

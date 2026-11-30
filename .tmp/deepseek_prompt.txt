@@ -1,0 +1,39 @@
+You are collaborating on redesigning CGT v2 in Yellow Phoenix.
+
+Background:
+- Yellow Phoenix is a Rust + Python semantic search engine over 13,166 papers with 384-dim MiniLM embeddings and 512-bit ITQ hashes.
+- Live search cascade in yp_engine.py: exact title → SimHash title → cache → ONNX MiniLM encode → Hamming scan → spectral fallback → conditional geometric rerank → MiniLM rerank.
+- Accuracy over speed is the stated priority.
+- Rust core: hybrid_mesh.rs (hash-first confidence early-exit + exact 16-byte NN fallback), hologram.rs (unwired), flow_simd.rs (dormant, 0% self-retrieval), tensor_spectral.rs, geometric_autopoiesis.rs (observe/diagnose but no cross-verification), unified_all.rs (bridge), cheat_sheet_cascade.rs.
+
+CGT v2 exists in cgt_v2/ with components:
+- theorem_domains.json, theorem_fitness.json, operator_registry.json (35 operators, mostly dormant)
+- cgt_engine_v2.py (demo pipeline)
+- modules/steal_1..8: decomposer, sympy simplifier, faiss benchmarks, galgebra reference, simd generator, hypothesis tester, graph mesh, bloom filter
+- daemon_generator.py, phase6_codegen.py, daemon_processor.py, autonomous_daemon.py, scanner_daemon.py, combination_scanner.py
+- leaderboard.py, ensemble_engine.py, explainer.py
+- yp_engine_prefilter.py (monkey-patches YPEngine), hybrid_engine_wrapper.py
+
+Critical problems identified:
+1. Operators do not score real candidate hashes; they score query against itself.
+2. Validation is a stub: validate_operator.py hardcodes op_id and only measures FFI latency; no R@1 vs real corpus.
+3. Auto-deployment without gates: daemon_processor marks active after build; autonomous_daemon auto-commits.
+4. Hardcoded API key in phase6_codegen.py.
+5. No differential oracle vs FAISS / MiniLM embedding on real 13k corpus.
+6. Duplicate/stale operators and registry entries.
+7. README outdated (claims YPEngine lacks encode/get_hash, but it has them).
+8. phase6_codegen.py is currently stuck/timed out.
+9. No adversarial validation, no human gating, no dormant feature safety.
+10. combination_engine measures baseline noise, not real speedup.
+
+We want to evolve CGT into a safe, rigorous autonomous theorem-to-operator engine.
+
+Question: What concrete design and code changes would you make to fix the most critical problems? Please suggest:
+- A corrected operator signature and Rust ABI so operators score real candidate hashes.
+- A real validation harness script that computes R@1/R@5/R@10 and latency vs baseline using the real 13k corpus and FAISS IndexFlatIP as oracle.
+- A safe activation workflow (dormant → shadow → human approve → canary → active) and where to enforce it in code.
+- How to integrate CGT ensemble into yp_engine.py without breaking the live path.
+- Any other high-impact improvements (code structure, state cleanup, daemon consolidation).
+- Sketch the minimal set of files to create or modify.
+
+Be rigorous and pragmatic. Avoid loose "isomorphism" claims unless you mean metric embedding with measurable distortion bounds.

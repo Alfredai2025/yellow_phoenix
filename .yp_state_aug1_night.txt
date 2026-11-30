@@ -1,0 +1,20 @@
+YP Aug 1 2026 Night Session — Commit eb6d63f + e322efb
+═══════════════════════════════════════════════════════
+DONE:
+• Direct Hash Dict → 100% (LRU, TTL, size cap, persistence, stats, 5/5 tests)
+• Batch 4 wiring → temporal+energy+mesh_snapshot+predictor+congruence live in search()
+• 128 FFI functions, 13,166 papers flowing
+• Disk crisis averted: freed 500GB, golden build system created
+• Benchmarks: YP 1.7x faster than FAISS, 100% R@1 exact, 99.6% R@1 @ 100K
+
+PAUSED:
+• BinaryHNSW 512-bit → 90% (file corrupted during save/load patch, restored from git)
+• Resume later with clean patch
+
+IN PROGRESS:
+• Pushing modules 90% → 100% top-to-bottom
+• Next: HybridMesh384 (currently reading file)
+
+COMMITS:
+• eb6d63f — Batch 4 wiring
+• e322efb — Direct Hash Dict v1.0

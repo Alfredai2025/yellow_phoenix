@@ -1,0 +1,13 @@
+{
+  "tick": 24,
+  "avg_cpu_30s": 0.0,
+  "tick_drift_sec": 0.37,
+  "throttle_factor": 1.0,
+  "disabled_sensors": [
+    "safety_guardian",
+    "service_health"
+  ],
+  "burn_candidates": [],
+  "last_action": "nominal",
+  "timestamp": 1786769788.2824588
+}

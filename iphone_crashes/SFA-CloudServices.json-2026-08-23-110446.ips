@@ -1,0 +1,2 @@
+{"bug_type":"226","timestamp":"2026-08-23 11:04:46.00 +0800","os_version":"iPhone OS 18.6.2 (22G100)","roots_installed":0,"incident_id":"2EB34B72-ECF5-459D-9104-2DF8D4684B88"}
+{"postTime":1787454286470,"events":[{"build":"22G100","success_count":0,"product":"iPhone OS","eventLinkID":"36F0AB98-485B-4BB5-A7FD-1D7816D1BC17","eventType":"CloudServicesHealthSummary","soft_failure_count":0,"topic":"xp_coreos_securebackup","modelid":"iPhone17,3","hard_failure_count":0}]}

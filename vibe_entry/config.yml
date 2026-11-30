@@ -1,0 +1,18 @@
+float:
+  any:
+  - base_args: ['@metric']
+    constructor: Crown
+    disabled: false
+    singularity_image: crown
+    module: vibe.algorithms.crown
+    name: crown
+    tags: [graph, quantization]
+    run_groups:
+      base:
+        args:
+          R: [32]
+          L: [400]
+          alpha: [1.05]
+          passes: [2]
+        query_args:
+          ef: [128, 160, 192, 256]

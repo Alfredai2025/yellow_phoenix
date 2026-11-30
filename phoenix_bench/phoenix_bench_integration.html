@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Phoenix Bench Integration</title>
+<style>
+.phoenix-progress { width:100%; height:30px; background:#222; border-radius:15px; overflow:hidden; margin:20px 0; position:relative; }
+.phoenix-progress-bar { height:100%; background:linear-gradient(90deg,#ff6b6b,#feca57); transition:width 0.3s ease; }
+.phoenix-progress-text { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); color:white; font-family:monospace; font-weight:bold; }
+.verdict-badge { display:inline-block; padding:10px 30px; border-radius:8px; font-family:Arial; font-weight:bold; color:white; font-size:24px; }
+.hardware-info { font-family:monospace; background:#1a1a2e; color:#eee; padding:15px; border-radius:8px; margin:20px 0; }
+</style>
+</head>
+<body>
+<h1>Phoenix Bench — Integration Test</h1>
+<div id="hardware" class="hardware-info">Detecting hardware...</div>
+<div id="progress"></div>
+<div id="results"></div>
+<div id="badge" style="margin:20px 0;"></div>
+<button onclick="runFullBenchmark()">Run Benchmark</button>
+
+<script src="hardware_detect.js"></script>
+<script src="percentile_badge.js"></script>
+<script src="benchmark_runner.js"></script>
+<script>
+async function runFullBenchmark() {
+    const hw = await detectHardware();
+    document.getElementById('hardware').innerHTML = `<strong>Device:</strong> ${hw.category}<br><strong>CPU:</strong> ${hw.cpu_cores} cores<br><strong>RAM:</strong> ${hw.ram_gb} GB<br><strong>GPU:</strong> ${hw.gpu}<br><strong>Screen:</strong> ${hw.screen}`;
+    const progress = createProgressBar('progress');
+    const runner = new BenchmarkRunner(async () => { const s = performance.now(); await new Promise(r => setTimeout(r, 100 + Math.random() * 50)); return performance.now() - s; }, { runs: 3, dropOutlier: true, onProgress: (p) => progress.update(p.percent) });
+    progress.update(0);
+    const result = await runner.run();
+    progress.update(100);
+    const score = Math.round(10000 / result.average);
+    const percentile = 85; // placeholder — replace with real Supabase call
+    const verdict = getVerdictBadge(score, percentile);
+    document.getElementById('results').innerHTML = `<h2>Score: ${score}</h2><p>Average: ${result.average.toFixed(2)} ms</p><p>Runs: ${result.scores.map(s => s.toFixed(1)).join(', ')} ms</p><p>Percentile: Top ${100 - percentile}% of ${hw.category}</p>`;
+    document.getElementById('badge').innerHTML = `<div class="verdict-badge" style="background:${verdict.color};">${verdict.badge}</div>${generateBadgeSVG(score, verdict.badge, verdict.color)}`;
+    console.log('Uploading:', { score, hw, verdict, result });
+}
+</script>
+
+<script>
+// YP Binary HNSW results (auto-injected)
+fetch('yp_results.json')
+  .then(r => r.json())
+  .then(data => { window.YP_RESULTS = data; console.log('[YP] Benchmark results loaded', data); })
+  .catch(e => console.warn('[YP] Results not found', e));
+</script>
+</body>
+</html>

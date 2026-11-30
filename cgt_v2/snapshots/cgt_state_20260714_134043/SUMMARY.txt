@@ -1,0 +1,16 @@
+CGT Daemon Proof-of-Life Snapshot
+=================================
+Generated: 2026-07-14T13:40:43.281541+00:00
+
+Independent discoveries: 226
+Approved discoveries:    226
+Dependent discoveries:   6
+Composer winners:        1282
+Total composed tested:   316
+Best approved |r|:       0.989842
+
+Files copied:
+  - approved_discoveries.jsonl
+  - independent_discoveries.jsonl
+  - dependent_discoveries.jsonl
+  - composer_winners.json

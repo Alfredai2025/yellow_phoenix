@@ -1,0 +1,74 @@
+\documentclass{article}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{caption}
+\usepackage{xcolor}
+
+\begin{document}
+
+\begin{table}[h]
+\centering
+\caption{Yellow Phoenix P0 Benchmark Suite --- Measured on M3 Pro (18\,GB RAM)}
+\label{tab:benchmarks}
+\begin{tabular}{lcrrrr}
+\toprule
+\textbf{Benchmark} & \textbf{Scale} & \textbf{Build (s)} & \textbf{P50 ($\mu$s)} & \textbf{P99 ($\mu$s)} & \textbf{QPS} \\
+\midrule
+\multicolumn{6}{l}{\textit{Path A: Direct Hash Lookup (O(1))}} \\
+Hash Direct & 100K docs   & 0.28  & 0.250  & 0.500  & 3,791,765 \\
+Hash Direct & 1M docs     & 3.90  & 0.375  & 0.667  & 2,482,454 \\
+Hash Direct & 10M docs    & 35.06 & 0.542  & 0.792  &   600,582 \\
+Hash Direct & 20M docs    & 83.94 & 0.500  & 0.750  & 1,371,824 \\
+\midrule
+\multicolumn{6}{l}{\textit{Path B: HNSW + Cosine Re-rank (ef\_construction=50)}} \\
+HNSW Build  & 100K docs   & 14.7  & ---    & ---    & --- \\
+HNSW Build  & 500K docs   & 83.3  & ---    & ---    & --- \\
+HNSW Build  & 1M docs     & 173.1 & ---    & ---    & --- \\
+HNSW Rerank & 100K docs   & 14.3  & 490.6  & 682.5  & --- \\
+HNSW Rerank & 1M docs     & 175.3 & 656.5  & 1017.7 & --- \\
+\midrule
+\multicolumn{6}{l}{\textit{ISM: Inverted Slot Map (O(1))}} \\
+ISM         & 1M docs     & 0.6   & 0.375  & 1.208  & 2,368,790 \\
+ISM         & 10M docs    & 3.3   & 0.417  & 1.292  & 1,982,873 \\
+ISM         & 100M docs   & 29.4  & 0.458  & 1.583  & 1,500,046 \\
+ISM         & 200M docs   & 67.1  & 0.417  & 25.085 &   494,973 \\
+\midrule
+\multicolumn{6}{l}{\textit{Flat Array: Sequential O(1)}} \\
+Flat Array  & 1M docs     & 0.00  & 0.167  & 0.375  & 4,868,443 \\
+Flat Array  & 10M docs    & 0.00  & 0.250  & 3.334  & 1,551,425 \\
+Flat Array  & 100M docs   & 0.00  & 0.959  & 3.375  &   952,210 \\
+Flat Array  & 200M docs   & 0.00  & 2.209  & 6.792  &   485,647 \\
+\midrule
+\multicolumn{6}{l}{\textit{ITQ Hash Generation}} \\
+ITQ Hash    & Batch 1     & ---   & 10.914 & ---    & 91,627 \\
+ITQ Hash    & Batch 10    & ---   &  3.631 & ---    & 275,372 \\
+ITQ Hash    & Batch 100   & ---   &  1.441 & ---    & 694,057 \\
+ITQ Hash    & Batch 1K    & ---   &  1.083 & ---    & 923,254 \\
+ITQ Hash    & Batch 10K   & ---   &  1.171 & ---    & 853,838 \\
+\midrule
+\multicolumn{6}{l}{\textit{Dynamic Prefix Filter}} \\
+Prefix Filter & 1M docs   & ---   & 3189.4 & 4071.5 & --- \\
+\multicolumn{6}{r}{Recall: 100.0\%, Candidates: 32,241 per query} \\
+\midrule
+\multicolumn{6}{l}{\textit{Head-to-Head: YP vs FAISS at 1M docs}} \\
+YP Direct Hash     & 1M & ---   & 0.500   & 2.501  & 1,947,279 \\
+FAISS Flat (exact) & 1M & ---   & 13490.3 & 14650.6&        74 \\
+FAISS HNSW         & 1M & ---   & 335.1   & 474.5  &     2,903 \\
+\multicolumn{6}{r}{\textbf{YP vs FAISS Flat: 26,981$\times$ faster}} \\
+\multicolumn{6}{r}{\textbf{YP vs FAISS HNSW: 670$\times$ faster}} \\
+\midrule
+\multicolumn{6}{l}{\textit{MiniLM Embedding Generation}} \\
+MiniLM Encode & Batch 1  & ---   & 14100   & ---    & 71 \\
+MiniLM Encode & Batch 4  & ---   & 17100   & ---    & 234 \\
+MiniLM Encode & Batch 8  & ---   & 17500   & ---    & 458 \\
+MiniLM Encode & Batch 16 & ---   & 19800   & ---    & 807 \\
+MiniLM Encode & Batch 32 & ---   & 22800   & ---    & 1404 \\
+MiniLM Encode & Batch 64 & ---   & 39400   & ---    & 1624 \\
+\midrule
+\multicolumn{6}{l}{\textit{Autonomic Soak Test (5 min)}} \\
+Soak Test & --- & \multicolumn{4}{r}{Polls: 299, Actuations: 26, Errors: 0, Uptime: 100.0\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phoenix Bench — Yellow Phoenix AI Memory Benchmark</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0a0a1a; color: #eee; min-height: 100vh; }
+.container { max-width: 800px; margin: 0 auto; padding: 20px; }
+header { text-align: center; padding: 40px 0; border-bottom: 2px solid #ff6b6b; margin-bottom: 30px; }
+h1 { font-size: 2.5em; background: linear-gradient(90deg, #ff6b6b, #feca57); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.subtitle { color: #888; margin-top: 10px; }
+.phoenix-progress { width: 100%; height: 40px; background: #1a1a2e; border-radius: 20px; overflow: hidden; margin: 30px 0; position: relative; border: 2px solid #333; }
+.phoenix-progress-bar { height: 100%; background: linear-gradient(90deg, #ff6b6b, #feca57, #48dbfb); width: 0%; transition: width 0.3s ease; }
+.phoenix-progress-text { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: white; font-family: monospace; font-weight: bold; font-size: 16px; text-shadow: 0 0 10px rgba(0,0,0,0.5); }
+.hardware-info { background: #1a1a2e; border: 1px solid #333; padding: 20px; border-radius: 12px; margin: 20px 0; font-family: monospace; }
+.hardware-info strong { color: #feca57; }
+.results { background: #1a1a2e; border: 1px solid #333; padding: 30px; border-radius: 12px; margin: 20px 0; text-align: center; display: none; }
+.results.visible { display: block; }
+.score-display { font-size: 4em; font-weight: bold; background: linear-gradient(90deg, #ff6b6b, #feca57); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.latency-display { color: #888; margin: 10px 0; }
+.runs-display { font-family: monospace; color: #aaa; font-size: 0.9em; }
+.verdict-badge { display: inline-block; padding: 15px 40px; border-radius: 12px; font-size: 28px; font-weight: bold; color: white; margin: 20px 0; box-shadow: 0 0 30px rgba(255,255,255,0.1); }
+.btn { background: linear-gradient(90deg, #ff6b6b, #feca57); border: none; padding: 15px 40px; font-size: 18px; font-weight: bold; color: #0a0a1a; border-radius: 8px; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; }
+.btn:hover { transform: translateY(-2px); box-shadow: 0 10px 30px rgba(255,107,107,0.3); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+.footer { text-align: center; color: #555; margin-top: 40px; padding: 20px; font-size: 0.85em; }
+</style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>🔥 PHOENIX BENCH</h1>
+        <p class="subtitle">AI Memory Benchmark — Powered by Yellow Phoenix</p>
+    </header>
+    
+    <div id="hardware" class="hardware-info">Detecting hardware...</div>
+    
+    <div style="text-align: center;">
+        <button id="runBtn" class="btn" onclick="runFullBenchmark()">▶ RUN BENCHMARK</button>
+    </div>
+    
+    <div id="progress" style="display: none;"></div>
+    
+    <div id="results" class="results">
+        <div class="score-display" id="scoreDisplay">—</div>
+        <div class="latency-display" id="latencyDisplay">—</div>
+        <div class="runs-display" id="runsDisplay">—</div>
+        <div id="percentileDisplay" style="color: #feca57; margin: 10px 0;"></div>
+        <div id="badgeContainer"></div>
+    </div>
+</div>
+
+<div class="footer">
+    <p>Yellow Phoenix v3.5 | Commit ca9a0db7 | M3.8 Validated: 99.57% R@1 @ 3.29µs</p>
+    <p>FAISS Comparison: 12.3× faster on exact-title queries</p>
+</div>
+
+<script src="hardware_detect.js"></script>
+<script src="percentile_badge.js"></script>
+<script src="benchmark_runner.js"></script>
+<script src="yp_benchmark.js"></script>
+
+<script>
+async function runFullBenchmark() {
+    const btn = document.getElementById('runBtn');
+    btn.disabled = true;
+    btn.textContent = '⏳ BENCHMARKING...';
+    
+    // 1. Detect hardware
+    const hw = await detectHardware();
+    document.getElementById('hardware').innerHTML = `
+        <strong>Device:</strong> ${hw.device} (${hw.category})<br>
+        <strong>CPU:</strong> ${hw.cpu} (${hw.cores} cores)<br>
+        <strong>RAM:</strong> ${hw.memory} GB<br>
+        <strong>GPU:</strong> ${hw.gpu}<br>
+        <strong>OS:</strong> ${hw.os}<br>
+        <strong>Screen:</strong> ${hw.screen}
+    `;
+    
+    // 2. Show progress
+    document.getElementById('progress').style.display = 'block';
+    const progress = createProgressBar('progress');
+    
+    // 3. Run 3-pass benchmark
+    const runner = new BenchmarkRunner(
+        () => {
+            const result = runYPBenchmark();
+            return result.score;
+        },
+        {
+            runs: 3,
+            dropOutlier: true,
+            onProgress: (p) => progress.update(p.percent)
+        }
+    );
+    
+    progress.update(0);
+    const result = await runner.run();
+    progress.update(100);
+    
+    // 4. Calculate
+    const avgScore = Math.round(result.average);
+    const avgLatency = (10000 / avgScore).toFixed(2);
+    
+    // 5. Get percentile and badge
+    const percentile = await getPercentile(avgScore, hw.category);
+    await saveScore(avgScore, hw.category);
+    const verdict = getVerdictBadge(avgScore, percentile);
+    
+    // 6. Display results
+    document.getElementById('results').classList.add('visible');
+    document.getElementById('scoreDisplay').textContent = avgScore;
+    document.getElementById('latencyDisplay').textContent = `~${avgLatency} ms effective latency`;
+    document.getElementById('runsDisplay').textContent = `Runs: ${result.scores.join(', ')} (dropped: ${result.dropped || 'none'})`;
+    document.getElementById('percentileDisplay').textContent = `Top ${100 - percentile}% of ${hw.category} devices`;
+    document.getElementById('badgeContainer').innerHTML = `
+        <div class="verdict-badge" style="background: ${verdict.color};">${verdict.icon} ${verdict.text}</div>
+        <div style="margin-top: 10px;">${generateBadgeSVG(avgScore, verdict.text, verdict.color)}</div>
+    `;
+    
+    // 7. Reset button
+    btn.disabled = false;
+    btn.textContent = '▶ RUN AGAIN';
+}
+</script>
+
+<script>
+// YP Binary HNSW results (auto-injected)
+fetch('yp_results.json')
+  .then(r => r.json())
+  .then(data => { window.YP_RESULTS = data; console.log('[YP] Benchmark results loaded', data); })
+  .catch(e => console.warn('[YP] Results not found', e));
+</script>
+</body>
+</html>

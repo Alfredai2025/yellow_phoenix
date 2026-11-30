@@ -1,0 +1,18 @@
+# rsync excludes for full-functionality autopoiesis transfer (2026-11-27)
+.git/
+target/
+.venv*/
+**/__pycache__/
+data/step4/
+data/vibe/
+data/*WRONGSPACE*
+data/*.bak*
+data/papers_5m.db.bak_prefts
+data/_build_papers5m/
+logs/*.log
+logs/soak_*.log
+*.pyc
+.DS_Store
+probes/
+YPTestWrapper/
+data/ism_shards_10m/

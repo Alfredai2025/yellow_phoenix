@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- PREPARED, NOT LOADED. Load only on explicit user ruling.
+     Watchtower: every 20 min, yellow/red status banner (lid-gated). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.yellowphoenix.watchtower</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/python3.13</string>
+    <string>/Users/mac/yellow_phoenix/scripts/watchtower.py</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/mac/yellow_phoenix</string>
+  <key>StartInterval</key>
+  <integer>1200</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/mac/yellow_phoenix/logs/watchtower.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/mac/yellow_phoenix/logs/watchtower.err</string>
+</dict>
+</plist>

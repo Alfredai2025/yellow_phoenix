@@ -1,0 +1,11 @@
+--- /tmp/gf_b_walk.rs.orig	2026-11-30 02:21:26.552142925 +0000
++++ /root/yellow_phoenix/src/bin/gf_b_walk.rs	2026-11-30 02:21:26.591145105 +0000
+@@ -294,7 +294,7 @@
+ }
+ #[cfg(target_arch = "x86_64")]
+ #[inline(always)]
+-unsafe fn prefetch(p: *const u8) {
++unsafe fn prefetch<T>(p: *const T) {
+     std::arch::x86_64::_mm_prefetch(p as *const i8, std::arch::x86_64::_MM_HINT_T0);
+ }
+ #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]

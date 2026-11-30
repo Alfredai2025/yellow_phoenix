@@ -1,0 +1,41 @@
+{
+  "processed": {
+    "2a02cc11a07152f2": {
+      "status": "gate_failed",
+      "op_id": "cgt-040",
+      "at": "2026-07-17T21:41:32.862916"
+    },
+    "21266b4e8656e16a": {
+      "status": "gate_failed",
+      "op_id": "cgt-040",
+      "at": "2026-07-17T21:54:15.009260"
+    },
+    "b02f3d438c6ffe9e": {
+      "status": "gate_failed",
+      "op_id": "cgt-040",
+      "at": "2026-07-17T21:54:44.651760"
+    },
+    "286c9a7a4dcfdf2f": {
+      "status": "gate_failed",
+      "op_id": "cgt-040",
+      "at": "2026-07-17T21:55:13.077674"
+    },
+    "df1344df26d6eaf9": {
+      "status": "gate_failed",
+      "op_id": "cgt-040",
+      "at": "2026-07-17T21:55:40.105758"
+    },
+    "59a1240c445fea16": {
+      "status": "gate_failed",
+      "op_id": "cgt-040",
+      "at": "2026-07-17T22:29:33.681968"
+    },
+    "a0773cc32d1a406b": {
+      "status": "gate_failed",
+      "op_id": "cgt-041",
+      "at": "2026-07-18T07:41:13.138499"
+    }
+  },
+  "generations_today": 0,
+  "last_reset": "2026-07-18T00:30:13.934601"
+}

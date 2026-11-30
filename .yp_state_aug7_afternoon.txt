@@ -1,0 +1,51 @@
+YP August 7, 2026 — 1M ArXiv Wiring Complete
+═══════════════════════════════════════════════════════════════
+
+COMPLETED:
+• Built data/phoenix_arxiv_1m.db (1,266,270 rows) with yp_hash512 column
+  from papers_arxiv_1m.db + paper_hashes_arxiv_1m.pkl
+• Added Rust FFI yp_binary_hnsw_save / yp_binary_hnsw_load and rebuilt libpams
+• Built data/binary_hnsw_arxiv1m_m16.bin: 1,266,270 nodes, 232 MB, 252.9s build
+• Created data/arxiv1m_pid_to_emb_idx.pkl for embedding→pid mapping
+• Patched yp_bridge.py:
+  - DB path configurable via constructor + YP_DB_PATH env var
+  - TEXT id support for arxiv string IDs
+  - 1M arXiv path skips slow global mesh rebuild
+  - Loads 1M BinaryHNSW + paper_embeddings_arxiv_1m.npy when db_path is 1M
+• Smoke test passed: YPEngine(db_path="data/phoenix_arxiv_1m.db") boots in ~22s,
+  cache=1,266,263, HNSW=1,266,270, queries return results
+• 100K path still works (tested)
+
+BENCHMARK RESULTS:
+
+1) YP 1M vs FAISS 1M (forced deep path, use_cascade=False)
+   data/bench_1m_vs_faiss_20260807_153356.json
+     YP 1M    P50: 4.665 ms | QPS: 196.2
+     FAISS 1M P50: 0.159 ms | QPS: 3388.6
+
+2) YP cascade ON vs OFF (1M arXiv, repeated query pool)
+   data/bench_1m_cascade_only_20260807_161903.json
+     YP cascade ON  P50: 5.194 ms | QPS: 220.0
+     YP cascade OFF P50: 4.871 ms | QPS: 234.9
+     Predictor hit rate after ~1,271 queries: 49.6%
+
+OBSERVATION: In this repeated-query benchmark, cascade ON is slightly slower
+than cascade OFF. The cascade wrapper adds overhead and the predictor is still
+learning (49.6% hit rate). Individual fast-path hits are sub-microsecond, but
+most queries still route through keyword mesh/HNSW, so the overall wrapper
+overhead dominates.
+
+FILES CHANGED:
+• yp_bridge.py
+• src/ffi_binary_hnsw.rs
+• scripts/bench_1m_vs_faiss.py
+• scripts/build_arxiv1m_yp_db.py (new)
+• scripts/build_arxiv1m_binary_hnsw.py (new)
+• scripts/build_arxiv1m_pid_to_emb_idx.py (new)
+• scripts/smoke_1m_wiring.py (new)
+• scripts/bench_1m_cascade_only.py (new)
+
+ARTIFACTS CREATED:
+• data/phoenix_arxiv_1m.db (2.2 GB)
+• data/binary_hnsw_arxiv1m_m16.bin (232 MB)
+• data/arxiv1m_pid_to_emb_idx.pkl

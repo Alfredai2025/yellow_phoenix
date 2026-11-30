@@ -1,0 +1,10 @@
+{
+  "type": "rabitq_rotation",
+  "dim": 384,
+  "bits": 4,
+  "seed": 20260720,
+  "script": "scripts/bits_duel.py",
+  "timestamp": "2026-07-22T04:52:58.856048+00:00",
+  "npz_sha256": "9b0eb8272b7137b630b78d94e9033930d5afac78ac2528c561fe0cac940663f1",
+  "validity_pearson_r": 0.9982384443283081
+}

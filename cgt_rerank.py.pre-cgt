@@ -1,0 +1,7 @@
+# cgt_rerank.py — stub implementation
+# Full implementation will be restored in a later build phase.
+
+
+def cgt_boost(candidates, query):
+    """Stub CGT rerank boost. Returns candidates unchanged."""
+    return candidates

@@ -1,0 +1,117 @@
+{"roots_installed":0,"app_name":"Facebook","timestamp":"2026-08-23 09:49:30.00 +0800","app_version":"575.0.0","slice_uuid":"4C4C4417-5555-3144-A16C-D7E3EB4C2E99","adam_id":"284882215","build_version":"1043180474","bundleID":"com.facebook.Facebook","duration_ms":"9735885","is_first_party":0,"share_with_app_devs":1,"bug_type":"145","os_version":"iPhone OS 18.6.2 (22G100)","distributor_id":"com.apple.AppStore","name":"Facebook","incident_id":"0E108797-FBDE-458F-82BE-29D505ED13AE"}
+Date/Time:        2026-08-23 07:07:10.677 +0800
+End time:         2026-08-23 09:49:26.562 +0800
+OS Version:       iPhone OS 18.6.2 (Build 22G100)
+Architecture:     arm64e
+Report Version:   60
+Incident Identifier: 0E108797-FBDE-458F-82BE-29D505ED13AE
+Share With Devs:  Yes
+
+Data Source:      Microstackshots
+Shared Cache:     EABCF2BB-3597-314E-959C-9106156C6B62 slid base address 0x1895dc000, slide 0x95dc000
+
+Command:          Facebook
+Path:             /private/var/containers/Bundle/Application/38252105-9000-4458-B175-E0BCFBC35437/Facebook.app/Facebook
+Identifier:       com.facebook.Facebook
+Version:          575.0.0 (1043180474)
+Adam ID:          284882215
+Is First Party:   No
+Beta Identifier:  9D5F29EF-8A04-4998-8B86-628BC59C1BEF
+Resource Coalition: 10633
+Architecture:     arm64
+PID:              80638
+
+Event:            disk writes
+Action taken:     none
+Writes:           1073.74 MB of file backed memory dirtied over 9736 seconds (110.29 KB per second average), exceeding limit of 12.43 KB per second over 86400 seconds
+Writes limit:     1073.74 MB
+Limit duration:   86400s
+Writes caused:    1073.74 MB
+Writes duration:  9736s
+Duration:         9735.88s
+Duration Sampled: 2.86s (event starts 9732.80s before samples, event ends 0.23s after samples)
+Steps:            2 (10.49 MB/step)
+
+Hardware model:   iPhone17,3
+Active cpus:      6
+Memory size:      7.51 GB
+HW page size:     16384
+VM page size:     16384
+
+Models:           UNKNOWN
+
+OS Cryptex File Extents: 5987
+
+Heaviest stack for the target process:
+  2  ??? (libsystem_pthread.dylib + 2732) [0x216618aac]
+  2  ??? (libsystem_pthread.dylib + 2572) [0x216618a0c]
+  2  ??? (libdispatch.dylib + 84576) [0x194111a60]
+  2  ??? (libdispatch.dylib + 86492) [0x1941121dc]
+  2  ??? (libdispatch.dylib + 44460) [0x194107dac]
+  1  ??? (libdispatch.dylib + 41680) [0x1941072d0]
+  1  ??? (libdispatch.dylib + 112004) [0x194118584]
+  1  ??? (libdispatch.dylib + 6828) [0x1940feaac]
+  1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 5853588) [0x1021fd194]
+  1  ??? (libsystem_kernel.dylib + 21640) [0x1dcfd2488]
+
+
+Powerstats for:   Facebook [80638] [unique pid 180450]
+UUID:             4C4C4417-5555-3144-A16C-D7E3EB4C2E99
+Path:             /private/var/containers/Bundle/Application/38252105-9000-4458-B175-E0BCFBC35437/Facebook.app/Facebook
+Identifier:       com.facebook.Facebook
+Version:          575.0.0 (1043180474)
+Adam ID:          284882215
+Is First Party:   No
+Beta Identifier:  9D5F29EF-8A04-4998-8B86-628BC59C1BEF
+Resource Coalition: 2 samples 10633
+Architecture:     arm64
+Footprint:        137.70 MB -> 186.78 MB (+49.08 MB)
+Pageins:          4115 pages
+Start time:       2026-08-23 09:49:23.473 +0800
+End time:         2026-08-23 09:49:26.336 +0800
+Num samples:      2 (100%)
+Num threads:      2
+Primary state:    1 samples Frontmost App, Non-Suppressed, Kernel mode, Effective Thread QoS Utility, Requested Thread QoS Utility, Override Thread QoS Unspecified, e-core
+User Activity:    0 samples Idle, 2 samples Active
+Power Source:     2 samples on Battery, 0 samples on AC
+  2  ??? (libsystem_pthread.dylib + 2732) [0x216618aac]
+    2  ??? (libsystem_pthread.dylib + 2572) [0x216618a0c]
+      2  ??? (libdispatch.dylib + 84576) [0x194111a60]
+        2  ??? (libdispatch.dylib + 86492) [0x1941121dc]
+          2  ??? (libdispatch.dylib + 44460) [0x194107dac]
+            1  ??? (libdispatch.dylib + 41680) [0x1941072d0]
+              1  ??? (libdispatch.dylib + 112004) [0x194118584]
+                1  ??? (libdispatch.dylib + 6828) [0x1940feaac]
+                  1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 5853588) [0x1021fd194]
+                    1  ??? (libsystem_kernel.dylib + 21640) [0x1dcfd2488]
+            1  ??? (libdispatch.dylib + 41272) [0x194107138]
+              1  ??? (libdispatch.dylib + 44512) [0x194107de0]
+                1  ??? (libdispatch.dylib + 41680) [0x1941072d0]
+                  1  ??? (libdispatch.dylib + 112004) [0x194118584]
+                    1  ??? (libdispatch.dylib + 6828) [0x1940feaac]
+                      1  ??? (Facebook + 666316) [0x100446acc]
+                        1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 9995568) [0x1025f0530]
+                          1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 9995848) [0x1025f0648]
+                            1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 9998952) [0x1025f1268]
+                              1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 9999584) [0x1025f14e0]
+                                1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 9996672) [0x1025f0980]
+                                  1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 9997172) [0x1025f0b74]
+                                    1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 9997328) [0x1025f0c10]
+                                      1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 9996256) [0x1025f07e0]
+                                        1  ??? (libc++.1.dylib + 150428) [0x19caedb9c]
+                                          1  ??? (<4C4C446D-5555-3144-A101-11C81EC2C91B> + 5538944) [0x1021b0480]
+                                            1  ??? (libsystem_c.dylib + 45528) [0x19414e1d8]
+                                              1  ??? (libsystem_c.dylib + 18488) [0x194147838]
+                                                1  ??? (libsystem_c.dylib + 44956) [0x19414df9c]
+                                                  1  ??? (libsystem_c.dylib + 81568) [0x194156ea0]
+                                                    1  ??? (libsystem_kernel.dylib + 29168) [0x1dcfd41f0]
+                                                      1  <Effective Thread QoS User Initiated, Requested Thread QoS User Initiated, p-core>
+
+  Binary Images:
+           0x1003a4000 -                ???  com.facebook.Facebook 575.0.0 (1043180474) <4C4C4417-5555-3144-A16C-D7E3EB4C2E99>  /private/var/containers/Bundle/Application/38252105-9000-4458-B175-E0BCFBC35437/Facebook.app/Facebook
+           0x101c68000 -                ???  ???                                        <4C4C446D-5555-3144-A101-11C81EC2C91B>
+           0x1940fd000 -        0x194142b3f  libdispatch.dylib                          <B62778F7-5827-3A7B-A96D-A24F7BE95416>  /usr/lib/system/libdispatch.dylib
+           0x194143000 -        0x1941c26c3  libsystem_c.dylib                          <335CD87D-234B-3FC1-82DB-943350D31A88>  /usr/lib/system/libsystem_c.dylib
+           0x19cac9000 -        0x19cb58ff7  libc++.1.dylib                             <2FBF38D8-E5A5-3FFE-9F87-36A797EA4CDB>  /usr/lib/libc++.1.dylib
+           0x1dcfcd000 -        0x1dd006ebf  libsystem_kernel.dylib                     <A9A7ECBD-24DD-37E6-BB23-ECBFD9A87E33>  /usr/lib/system/libsystem_kernel.dylib
+           0x216618000 -        0x2166243f3  libsystem_pthread.dylib                    <1EE19220-0859-3CBC-BDEB-DF37CA2E8E4F>  /usr/lib/system/libsystem_pthread.dylib

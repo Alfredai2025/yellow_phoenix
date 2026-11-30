@@ -1,0 +1,368 @@
+{"app_name":"FPCKService","timestamp":"2026-08-23 11:11:42.00 +0800","app_version":"1.0","slice_uuid":"02D6E062-D7DB-37D6-885C-D21AD3B2A6F6","build_version":"1","bundleID":"com.apple.FileProviderDaemon.FPCKService","duration_ms":"96691","share_with_app_devs":1,"is_first_party":0,"bug_type":"202","os_version":"iPhone OS 18.6.2 (22G100)","roots_installed":0,"name":"FPCKService","incident_id":"22C1AD39-01BF-4F90-9BB3-062BB275E7C7"}
+Date/Time:        2026-08-23 11:10:04.368 +0800
+End time:         2026-08-23 11:11:41.059 +0800
+OS Version:       iPhone OS 18.6.2 (Build 22G100)
+Architecture:     arm64e
+Report Version:   60
+Incident Identifier: 22C1AD39-01BF-4F90-9BB3-062BB275E7C7
+Share With Devs:  Yes
+
+Data Source:      Microstackshots
+Shared Cache:     EABCF2BB-3597-314E-959C-9106156C6B62 slid base address 0x1895dc000, slide 0x95dc000
+
+Command:          FPCKService
+Path:             /System/Library/PrivateFrameworks/FileProviderDaemon.framework/XPCServices/FPCKService.xpc/FPCKService
+Identifier:       com.apple.FileProviderDaemon.FPCKService
+Version:          1.0 (1)
+Resource Coalition: "com.apple.FileProvider"(490)
+On Behalf Of:     18 samples UNKNOWN [79868] (18 samples originated by UNKNOWN [16281])
+Architecture:     arm64e
+Parent:           UNKNOWN [1]
+PID:              81150
+
+Event:            cpu usage
+Action taken:     none
+CPU:              90 seconds cpu time over 97 seconds (93% cpu average), exceeding limit of 50% cpu over 180 seconds
+CPU limit:        90s
+Limit duration:   180s
+CPU used:         90s
+CPU duration:     97s
+Duration:         96.69s
+Duration Sampled: 90.55s (event starts 4.93s before samples, event ends 1.22s after samples)
+Steps:            27
+
+Hardware model:   iPhone17,3
+Active cpus:      6
+Memory size:      7.51 GB
+HW page size:     16384
+VM page size:     16384
+Shared cache residency: 13.42% (657.78 MB / 4903.03 MB)
+
+Time Since Boot:  2020407s
+Time Awake Since Boot: 1369933s
+Time Since Wake:  1657s
+
+Total CPU Time:   86.424s
+Advisory levels:  Battery -> 3, User -> 3, ThermalPressure -> 0, Combined -> 3
+Free disk space:  4197.49 MB/118.66 GB, low space threshold 150 MB
+Vnodes Available: 55.42% (15517/28000, 14000 allocated, 14000 soft limit)
+Models:           none
+
+Preferred User Language: en-GB, zh-Hant-CN
+Country Code:     GB
+Keyboards:        en_GB QWERTY
+OS Cryptex File Extents: 5987
+
+Heaviest stack for the target process:
+  18  ??? (libsystem_pthread.dylib + 2732) [0x216618aac]
+  18  ??? (libsystem_pthread.dylib + 2572) [0x216618a0c]
+  18  ??? (libdispatch.dylib + 84576) [0x194111a60]
+  18  ??? (libdispatch.dylib + 86492) [0x1941121dc]
+  18  ??? (libdispatch.dylib + 44512) [0x194107de0]
+  18  ??? (libdispatch.dylib + 41680) [0x1941072d0]
+  18  ??? (libdispatch.dylib + 112004) [0x194118584]
+  18  ??? (libdispatch.dylib + 6828) [0x1940feaac]
+  18  ??? (FPCKService + 8320) [0x10087a080]
+  18  ??? (FileProviderDaemon + 1203228) [0x1e0015c1c]
+  18  ??? (FileProviderDaemon + 7064780) [0x1e05acccc]
+  18  ??? (FileProviderDaemon + 7059096) [0x1e05ab698]
+  15  ??? (FileProviderDaemon + 1187104) [0x1e0011d20]
+  14  ??? (FileProvider + 109300) [0x1ad177af4]
+  14  ??? (FileProviderDaemon + 1188288) [0x1e00121c0]
+  14  ??? (FileProvider + 109772) [0x1ad177ccc]
+  14  ??? (FileProvider + 905860) [0x1ad23a284]
+  10  ??? (FileProvider + 113728) [0x1ad178c40]
+  10  ??? (FileProvider + 68340) [0x1ad16daf4]
+  10  ??? (FileProvider + 125864) [0x1ad17bba8]
+  5   ??? (FileProviderDaemon + 1189592) [0x1e00126d8]
+  5   ??? (FileProviderDaemon + 7066484) [0x1e05ad374]
+  5   ??? (FileProviderDaemon + 7287300) [0x1e05e3204]
+  5   ??? (FileProviderDaemon + 6882364) [0x1e058043c]
+  5   ??? (FileProviderDaemon + 7065580) [0x1e05acfec]
+  5   ??? (FileProviderDaemon + 5658856) [0x1e04558e8]
+  5   ??? (FileProviderDaemon + 5750600) [0x1e046bf48]
+  5   ??? (FileProviderDaemon + 4831340) [0x1e038b86c]
+  5   ??? (FileProviderDaemon + 4831944) [0x1e038bac8]
+  5   ??? (libdispatch.dylib + 33864) [0x194105448]
+  5   ??? (libdispatch.dylib + 73864) [0x19410f088]
+  5   ??? (libdispatch.dylib + 112004) [0x194118584]
+  5   ??? (FileProviderDaemon + 281248) [0x1dff34aa0]
+  5   ??? (FileProviderDaemon + 294548) [0x1dff37e94]
+  5   ??? (FileProviderDaemon + 4832472) [0x1e038bcd8]
+  5   ??? (FileProviderDaemon + 4833060) [0x1e038bf24]
+  5   ??? (FileProviderDaemon + 4832852) [0x1e038be54]
+  5   ??? (FileProviderDaemon + 5831304) [0x1e047fa88]
+  5   ??? (FileProviderDaemon + 5751336) [0x1e046c228]
+  5   ??? (FileProviderDaemon + 7306904) [0x1e05e7e98]
+  5   ??? (FileProviderDaemon + 7065880) [0x1e05ad118]
+  3   ??? (FileProviderDaemon + 3485056) [0x1e0242d80]
+  3   ??? (libprequelite.dylib + 5352) [0x1e61574e8]
+  3   ??? (libprequelite.dylib + 5708) [0x1e615764c]
+  2   ??? (libprequelite.dylib + 4288) [0x1e61570c0]
+  2   ??? (libprequelite.dylib + 52236) [0x1e6162c0c]
+  2   ??? (libsqlite3.dylib + 32196) [0x1ba610dc4]
+  2   ??? (libsqlite3.dylib + 33012) [0x1ba6110f4]
+  2   ??? (libsqlite3.dylib + 35304) [0x1ba6119e8]
+  2   ??? (libsqlite3.dylib + 43184) [0x1ba6138b0]
+  2   ??? (libsqlite3.dylib + 109812) [0x1ba623cf4]
+  1   ??? (libsqlite3.dylib + 819696) [0x1ba6d11f0]
+  1   ??? (libsqlite3.dylib + 12348) [0x1ba60c03c]
+  1   ??? (libsqlite3.dylib + 174464) [0x1ba633980]
+
+
+Powerstats for:   FPCKService [81150] [unique pid 180962]
+UUID:             02D6E062-D7DB-37D6-885C-D21AD3B2A6F6
+Path:             /System/Library/PrivateFrameworks/FileProviderDaemon.framework/XPCServices/FPCKService.xpc/FPCKService
+Identifier:       com.apple.FileProviderDaemon.FPCKService
+Version:          1.0 (1)
+Resource Coalition: 18 samples "com.apple.FileProvider"(490)
+On Behalf Of:     18 samples UNKNOWN [79868] (18 samples originated by UNKNOWN [16281])
+Architecture:     arm64e
+Parent:           UNKNOWN [1]
+UID:              501
+Sudden Term:      Tracked (allows idle exit)
+Footprint:        3456 KB -> 4560 KB (+1104 KB) (max 9600 KB )
+Start time:       2026-08-23 11:10:09.295 +0800
+End time:         2026-08-23 11:11:39.842 +0800
+Num samples:      18 (67%)
+Num threads:      1
+Primary state:    18 samples Non-Frontmost App, Non-Suppressed, User mode, Effective Thread QoS Utility, Requested Thread QoS Utility, Override Thread QoS Unspecified, e-core
+User Activity:    0 samples Idle, 18 samples Active
+Power Source:     0 samples on Battery, 18 samples on AC
+  18  ??? (libsystem_pthread.dylib + 2732) [0x216618aac]
+    18  ??? (libsystem_pthread.dylib + 2572) [0x216618a0c]
+      18  ??? (libdispatch.dylib + 84576) [0x194111a60]
+        18  ??? (libdispatch.dylib + 86492) [0x1941121dc]
+          18  ??? (libdispatch.dylib + 44512) [0x194107de0]
+            18  ??? (libdispatch.dylib + 41680) [0x1941072d0]
+              18  ??? (libdispatch.dylib + 112004) [0x194118584]
+                18  ??? (libdispatch.dylib + 6828) [0x1940feaac]
+                  18  ??? (FPCKService + 8320) [0x10087a080]
+                    18  ??? (FileProviderDaemon + 1203228) [0x1e0015c1c]
+                      18  ??? (FileProviderDaemon + 7064780) [0x1e05acccc]
+                        18  ??? (FileProviderDaemon + 7059096) [0x1e05ab698]
+                          15  ??? (FileProviderDaemon + 1187104) [0x1e0011d20]
+                            14  ??? (FileProvider + 109300) [0x1ad177af4]
+                              14  ??? (FileProviderDaemon + 1188288) [0x1e00121c0]
+                                14  ??? (FileProvider + 109772) [0x1ad177ccc]
+                                  14  ??? (FileProvider + 905860) [0x1ad23a284]
+                                    10  ??? (FileProvider + 113728) [0x1ad178c40]
+                                      10  ??? (FileProvider + 68340) [0x1ad16daf4]
+                                        10  ??? (FileProvider + 125864) [0x1ad17bba8]
+                                          5   ??? (FileProviderDaemon + 1189592) [0x1e00126d8]
+                                            5   ??? (FileProviderDaemon + 7066484) [0x1e05ad374]
+                                              5   ??? (FileProviderDaemon + 7287300) [0x1e05e3204]
+                                                5   ??? (FileProviderDaemon + 6882364) [0x1e058043c]
+                                                  5   ??? (FileProviderDaemon + 7065580) [0x1e05acfec]
+                                                    5   ??? (FileProviderDaemon + 5658856) [0x1e04558e8]
+                                                      5   ??? (FileProviderDaemon + 5750600) [0x1e046bf48]
+                                                        5   ??? (FileProviderDaemon + 4831340) [0x1e038b86c]
+                                                          5   ??? (FileProviderDaemon + 4831944) [0x1e038bac8]
+                                                            5   ??? (libdispatch.dylib + 33864) [0x194105448]
+                                                              5   ??? (libdispatch.dylib + 73864) [0x19410f088]
+                                                                5   ??? (libdispatch.dylib + 112004) [0x194118584]
+                                                                  5   ??? (FileProviderDaemon + 281248) [0x1dff34aa0]
+                                                                    5   ??? (FileProviderDaemon + 294548) [0x1dff37e94]
+                                                                      5   ??? (FileProviderDaemon + 4832472) [0x1e038bcd8]
+                                                                        5   ??? (FileProviderDaemon + 4833060) [0x1e038bf24]
+                                                                          5   ??? (FileProviderDaemon + 4832852) [0x1e038be54]
+                                                                            5   ??? (FileProviderDaemon + 5831304) [0x1e047fa88]
+                                                                              5   ??? (FileProviderDaemon + 5751336) [0x1e046c228]
+                                                                                5   ??? (FileProviderDaemon + 7306904) [0x1e05e7e98]
+                                                                                  5   ??? (FileProviderDaemon + 7065880) [0x1e05ad118]
+                                                                                    3   ??? (FileProviderDaemon + 3485056) [0x1e0242d80]
+                                                                                      3   ??? (libprequelite.dylib + 5352) [0x1e61574e8]
+                                                                                        3   ??? (libprequelite.dylib + 5708) [0x1e615764c]
+                                                                                          2   ??? (libprequelite.dylib + 4288) [0x1e61570c0]
+                                                                                            2   ??? (libprequelite.dylib + 52236) [0x1e6162c0c]
+                                                                                              2   ??? (libsqlite3.dylib + 32196) [0x1ba610dc4]
+                                                                                                2   ??? (libsqlite3.dylib + 33012) [0x1ba6110f4]
+                                                                                                  2   ??? (libsqlite3.dylib + 35304) [0x1ba6119e8]
+                                                                                                    2   ??? (libsqlite3.dylib + 43184) [0x1ba6138b0]
+                                                                                                      2   ??? (libsqlite3.dylib + 109812) [0x1ba623cf4]
+                                                                                                        1   ??? (libsqlite3.dylib + 819696) [0x1ba6d11f0]
+                                                                                                          1   ??? (libsqlite3.dylib + 12348) [0x1ba60c03c]
+                                                                                                            1   ??? (libsqlite3.dylib + 174464) [0x1ba633980]
+                                                                                                              1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                                                                                                        1   ??? (libsqlite3.dylib + 819640) [0x1ba6d11b8]
+                                                                                                          1   ??? (libsqlite3.dylib + 174192) [0x1ba633870]
+                                                                                                            1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                                                                                          1   ??? (libprequelite.dylib + 3956) [0x1e6156f74]
+                                                                                            1   ??? (FileProviderDaemon + 151396) [0x1dff14f64]
+                                                                                              1   ??? (FileProviderDaemon + 259940) [0x1dff2f764]
+                                                                                                1   ??? (FileProviderDaemon + 3485776) [0x1e0243050]
+                                                                                                  1   ??? (libsystem_platform.dylib + 2996) [0x21656dbb4]
+                                                                                                    1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                                                                                    1   ??? (FileProviderDaemon + 3485204) [0x1e0242e14]
+                                                                                      1   ??? (FileProviderDaemon + 157880) [0x1dff168b8]
+                                                                                        1   ??? (FileProviderDaemon + 205540) [0x1dff222e4]
+                                                                                          1   ??? (FileProviderDaemon + 170000) [0x1dff19810]
+                                                                                            1   ??? (FileProviderDaemon + 181612) [0x1dff1c56c]
+                                                                                              1   ??? (libswiftCore.dylib + 3707496) [0x18ab9e268]
+                                                                                                1   ??? (libswiftCore.dylib + 3665652) [0x18ab93ef4]
+                                                                                                  1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                                                                                    1   ??? (FileProviderDaemon + 3485148) [0x1e0242ddc]
+                                                                                      1   ??? (libprequelite.dylib + 9336) [0x1e6158478]
+                                                                                        1   ??? (libsqlite3.dylib + 176792) [0x1ba634298]
+                                                                                          1   ??? (libsqlite3.dylib + 215280) [0x1ba63d8f0]
+                                                                                            1   ??? (libsqlite3.dylib + 673500) [0x1ba6ad6dc]
+                                                                                              1   ??? (libsqlite3.dylib + 678004) [0x1ba6ae874]
+                                                                                                1   ??? (libsqlite3.dylib + 224904) [0x1ba63fe88]
+                                                                                                  1   ??? (libsqlite3.dylib + 691040) [0x1ba6b1b60]
+                                                                                                    1   ??? (libsqlite3.dylib + 638784) [0x1ba6a4f40]
+                                                                                                      1   ??? (libsqlite3.dylib + 105940) [0x1ba622dd4]
+                                                                                                        1   ??? (libsqlite3.dylib + 25932) [0x1ba60f54c]
+                                                                                                          1   ??? (libsystem_kernel.dylib + 4564) [0x1dcfce1d4]
+                                                                                                            1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                                          5   ??? (FileProviderDaemon + 1189556) [0x1e00126b4]
+                                            5   ??? (FileProviderDaemon + 1194104) [0x1e0013878]
+                                              5   ??? (libsystem_kernel.dylib + 25568) [0x1dcfd33e0]
+                                                5   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                                    2   ??? (FileProvider + 112924) [0x1ad17891c]
+                                      2   ??? (FileProvider + 123680) [0x1ad17b320]
+                                        2   ??? (libsystem_kernel.dylib + 25568) [0x1dcfd33e0]
+                                          2   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                                    1   ??? (FileProvider + 113208) [0x1ad178a38]
+                                      1   ??? (libsystem_kernel.dylib + 25568) [0x1dcfd33e0]
+                                        1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                                    1   ??? (FileProvider + 112856) [0x1ad1788d8]
+                                      1   ??? (libsystem_kernel.dylib + 25568) [0x1dcfd33e0]
+                                        1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                            1   ??? (FileProvider + 109168) [0x1ad177a70]
+                              1   ??? (FileProvider + 108936) [0x1ad177988]
+                                1   ??? (libsystem_kernel.dylib + 26340) [0x1dcfd36e4]
+                                  1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                          3   ??? (FileProviderDaemon + 1186828) [0x1e0011c0c]
+                            3   ??? (libsystem_c.dylib + 56964) [0x194150e84]
+                              2   ??? (libsystem_c.dylib + 129516) [0x1941629ec]
+                                2   ??? (libsystem_kernel.dylib + 32428) [0x1dcfd4eac]
+                                  2   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+                              1   ??? (libsystem_c.dylib + 131020) [0x194162fcc]
+                                1   ??? (libsystem_kernel.dylib + 4932) [0x1dcfce344]
+                                  1   <on behalf of UNKNOWN [79868] (originated by UNKNOWN [16281])>
+
+  Binary Images:
+           0x100878000 -                ???  com.apple.FileProviderDaemon.FPCKService 1.0 (1) <02D6E062-D7DB-37D6-885C-D21AD3B2A6F6>  /System/Library/PrivateFrameworks/FileProviderDaemon.framework/XPCServices/FPCKService.xpc/FPCKService
+           0x18a815000 -        0x18ad7e29f  libswiftCore.dylib                               <4A7BACE5-EE57-375A-B860-CD7F1CA9E6AF>  /usr/lib/swift/libswiftCore.dylib
+           0x1940fd000 -        0x194142b3f  libdispatch.dylib                                <B62778F7-5827-3A7B-A96D-A24F7BE95416>  /usr/lib/system/libdispatch.dylib
+           0x194143000 -        0x1941c26c3  libsystem_c.dylib                                <335CD87D-234B-3FC1-82DB-943350D31A88>  /usr/lib/system/libsystem_c.dylib
+           0x1ad15d000 -        0x1ad30b1ff  FileProvider                                     <18671774-CCDF-391E-A6C6-A52CD6DA9DB7>  /System/Library/Frameworks/FileProvider.framework/FileProvider
+           0x1ba609000 -        0x1ba789683  libsqlite3.dylib                                 <12F6BE8D-088A-385D-AA07-2827085C51DA>  /usr/lib/libsqlite3.dylib
+           0x1dcfcd000 -        0x1dd006ebf  libsystem_kernel.dylib                           <A9A7ECBD-24DD-37E6-BB23-ECBFD9A87E33>  /usr/lib/system/libsystem_kernel.dylib
+           0x1dfef0000 -        0x1e09cb1bf  FileProviderDaemon                               <533D088F-F4E7-3C1E-BDF2-0A16AC40F26E>  /System/Library/PrivateFrameworks/FileProviderDaemon.framework/FileProviderDaemon
+           0x1e6156000 -        0x1e616aebf  libprequelite.dylib                              <C6F92C9E-26A6-368F-9D9C-3F59ACB85FA9>  /usr/lib/libprequelite.dylib
+           0x21656d000 -        0x2165748cf  libsystem_platform.dylib                         <B6BBE54E-920D-32E6-B271-281A8E395551>  /usr/lib/system/libsystem_platform.dylib
+           0x216618000 -        0x2166243f3  libsystem_pthread.dylib                          <1EE19220-0859-3CBC-BDEB-DF37CA2E8E4F>  /usr/lib/system/libsystem_pthread.dylib
+
+
+Powerstats for:   audiomxd
+UUID:             F9536EB7-A54B-3708-A25D-F385E414735F
+Path:             /usr/libexec/audiomxd
+Resource Coalition: 2 samples "com.apple.audiomxd"(157)
+Architecture:     arm64e
+Start time:       2026-08-23 11:10:28.257 +0800
+End time:         2026-08-23 11:10:56.628 +0800
+Num samples:      2 (7%)
+Primary state:    1 samples Non-Frontmost App, Non-Suppressed, User mode, Effective Thread QoS Unspecified, Requested Thread QoS Unspecified, Override Thread QoS Unspecified, e-core
+User Activity:    0 samples Idle, 2 samples Active
+Power Source:     0 samples on Battery, 2 samples on AC
+  1  ??? (libsystem_pthread.dylib + 2744) [0x216618ab8]
+    1  ??? (libsystem_pthread.dylib + 13124) [0x21661b344]
+      1  ??? (CoreAudio + 757184) [0x1c4270dc0]
+        1  ??? (CoreAudio + 4029196) [0x1c458fb0c]
+          1  ??? (CoreAudio + 4019676) [0x1c458d5dc]
+            1  ??? (CoreAudio + 3927244) [0x1c4576ccc]
+              1  ??? (CoreAudio + 4010148) [0x1c458b0a4]
+                1  ??? (CoreAudio + 3927528) [0x1c4576de8]
+                  1  ??? (CoreAudio + 3859096) [0x1c4566298]
+                    1  ??? (CoreAudio + 28200) [0x1c41bee28]
+                      1  ??? (CoreAudio + 3859276) [0x1c456634c]
+                        1  ??? (CoreAudio + 3832924) [0x1c455fc5c]
+                          1  ??? (CoreAudio + 4050300) [0x1c4594d7c]
+                            1  ??? (IOKit + 5028) [0x194ca23a4]
+                              1  ??? (IOKit + 4376) [0x194ca2118]
+                                1  ??? (libsystem_kernel.dylib + 3300) [0x1dcfcdce4]
+  1  ??? (libsystem_pthread.dylib + 2732) [0x216618aac]
+    1  ??? (libsystem_pthread.dylib + 2572) [0x216618a0c]
+      1  ??? (libdispatch.dylib + 84576) [0x194111a60]
+        1  ??? (libdispatch.dylib + 86492) [0x1941121dc]
+          1  ??? (libdispatch.dylib + 44460) [0x194107dac]
+            1  ??? (libdispatch.dylib + 41272) [0x194107138]
+              1  ??? (libdispatch.dylib + 98336) [0x194115020]
+                1  ??? (libdispatch.dylib + 103240) [0x194116348]
+                  1  ??? (libdispatch.dylib + 25952) [0x194103560]
+                    1  ??? (libdispatch.dylib + 112004) [0x194118584]
+                      1  ??? (caulk + 8144) [0x219aa3fd0]
+                        1  ??? (caulk + 8024) [0x219aa3f58]
+                          1  ??? (<1E3863A1-6A0D-3A85-B6C5-D1F7185B0105> + 246488) [0x105a942d8]
+                            1  ??? (<1E3863A1-6A0D-3A85-B6C5-D1F7185B0105> + 249900) [0x105a9502c]
+                              1  ??? (<1E3863A1-6A0D-3A85-B6C5-D1F7185B0105> + 250268) [0x105a9519c]
+                                1  ??? (libsystem_notify.dylib + 10736) [0x1bc65b9f0]
+                                  1  ??? (libsystem_kernel.dylib + 16640) [0x1dcfd1100]
+                                    1  ??? (libsystem_kernel.dylib + 17080) [0x1dcfd12b8]
+                                      1  ??? (libsystem_kernel.dylib + 3300) [0x1dcfcdce4]
+                                        1  <Effective Thread QoS Default, Requested Thread QoS Default>
+
+  Binary Images:
+           0x1047f0000 -                ???  audiomxd                <F9536EB7-A54B-3708-A25D-F385E414735F>  /usr/libexec/audiomxd
+           0x105a58000 -                ???  ???                     <1E3863A1-6A0D-3A85-B6C5-D1F7185B0105>
+           0x1940fd000 -        0x194142b3f  libdispatch.dylib       <B62778F7-5827-3A7B-A96D-A24F7BE95416>  /usr/lib/system/libdispatch.dylib
+           0x194ca1000 -        0x194d65c3f  IOKit                   <04F7D956-43F8-3ABE-9FE1-029087D6C97D>  /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+           0x1bc659000 -        0x1bc66548b  libsystem_notify.dylib  <9A93B236-BAF2-3239-B056-DB06BB430699>  /usr/lib/system/libsystem_notify.dylib
+           0x1c41b8000 -        0x1c47f061f  CoreAudio               <59906FBD-92AB-3793-B148-576CD8AEA4C2>  /System/Library/Frameworks/CoreAudio.framework/CoreAudio
+           0x1dcfcd000 -        0x1dd006ebf  libsystem_kernel.dylib  <A9A7ECBD-24DD-37E6-BB23-ECBFD9A87E33>  /usr/lib/system/libsystem_kernel.dylib
+           0x216618000 -        0x2166243f3  libsystem_pthread.dylib <1EE19220-0859-3CBC-BDEB-DF37CA2E8E4F>  /usr/lib/system/libsystem_pthread.dylib
+           0x219aa2000 -        0x219ac9e7f  caulk                   <2D837B5B-6B97-37AF-B448-ACF71AF422F6>  /System/Library/PrivateFrameworks/caulk.framework/caulk
+
+
+Powerstats for:   backboardd
+UUID:             A5DB65FE-BA2E-3D09-AE38-7E8158528D06
+Path:             /usr/libexec/backboardd
+Resource Coalition: 2 samples "com.apple.backboardd"(79)
+Architecture:     arm64e
+Start time:       2026-08-23 11:10:32.831 +0800
+End time:         2026-08-23 11:10:58.588 +0800
+Num samples:      2 (7%)
+Primary state:    2 samples Non-Frontmost App, Non-Suppressed, User mode, Effective Thread QoS Unspecified, Requested Thread QoS Unspecified, Override Thread QoS Unspecified, e-core
+User Activity:    0 samples Idle, 2 samples Active
+Power Source:     0 samples on Battery, 2 samples on AC
+  2  ??? (libsystem_pthread.dylib + 2732) [0x216618aac]
+    2  ??? (libsystem_pthread.dylib + 2572) [0x216618a0c]
+      2  ??? (libdispatch.dylib + 84576) [0x194111a60]
+        2  ??? (libdispatch.dylib + 86492) [0x1941121dc]
+          2  ??? (libdispatch.dylib + 49392) [0x1941090f0]
+            2  ??? (libdispatch.dylib + 44512) [0x194107de0]
+              2  ??? (libdispatch.dylib + 41272) [0x194107138]
+                2  ??? (libdispatch.dylib + 125852) [0x19411bb9c]
+                  2  ??? (libdispatch.dylib + 41272) [0x194107138]
+                    2  ??? (libdispatch.dylib + 122424) [0x19411ae38]
+                      2  ??? (libdispatch.dylib + 112076) [0x1941185cc]
+                        2  ??? (<44E26598-3C17-3AC4-BD7A-2EC1EA3F6751> + 3044) [0x1007fcbe4]
+                          2  ??? (<44E26598-3C17-3AC4-BD7A-2EC1EA3F6751> + 3236) [0x1007fcca4]
+                            2  ??? (IOKit + 20972) [0x194ca61ec]
+                              2  ??? (IOKit + 59580) [0x194caf8bc]
+                                2  ??? (IOKit + 68108) [0x194cb1a0c]
+                                  2  ??? (CoreFoundation + 61916) [0x18c1711dc]
+                                    2  ??? (CoreFoundation + 62112) [0x18c1712a0]
+                                      2  ??? (CoreFoundation + 63648) [0x18c1718a0]
+                                        2  ??? (IOKit + 23036) [0x194ca69fc]
+                                          2  ??? (IOKit + 60064) [0x194cafaa0]
+                                            2  ??? (IOKit + 23340) [0x194ca6b2c]
+                                              1  ??? (IOKit + 203284) [0x194cd2a14]
+                                                1  ??? (libsystem_kernel.dylib + 16640) [0x1dcfd1100]
+                                                  1  ??? (libsystem_kernel.dylib + 17080) [0x1dcfd12b8]
+                                                    1  ??? (libsystem_kernel.dylib + 3300) [0x1dcfcdce4]
+                                              1  ??? (IOKit + 56700) [0x194caed7c]
+                                                1  ??? (IOKit + 203284) [0x194cd2a14]
+                                                  1  ??? (libsystem_kernel.dylib + 16640) [0x1dcfd1100]
+                                                    1  ??? (libsystem_kernel.dylib + 17080) [0x1dcfd12b8]
+                                                      1  ??? (libsystem_kernel.dylib + 3300) [0x1dcfcdce4]
+
+  Binary Images:
+           0x100478000 -                ???  backboardd              <A5DB65FE-BA2E-3D09-AE38-7E8158528D06>  /usr/libexec/backboardd
+           0x1007fc000 -                ???  ???                     <44E26598-3C17-3AC4-BD7A-2EC1EA3F6751>
+           0x18c162000 -        0x18c6defff  CoreFoundation          <AE3C9338-0166-397A-9643-356B14F6EE58>  /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation
+           0x1940fd000 -        0x194142b3f  libdispatch.dylib       <B62778F7-5827-3A7B-A96D-A24F7BE95416>  /usr/lib/system/libdispatch.dylib
+           0x194ca1000 -        0x194d65c3f  IOKit                   <04F7D956-43F8-3ABE-9FE1-029087D6C97D>  /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+           0x1dcfcd000 -        0x1dd006ebf  libsystem_kernel.dylib  <A9A7ECBD-24DD-37E6-BB23-ECBFD9A87E33>  /usr/lib/system/libsystem_kernel.dylib
+           0x216618000 -        0x2166243f3  libsystem_pthread.dylib <1EE19220-0859-3CBC-BDEB-DF37CA2E8E4F>  /usr/lib/system/libsystem_pthread.dylib

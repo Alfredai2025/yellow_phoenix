@@ -1,0 +1,2007 @@
+{
+  "version": "1.0",
+  "timestamp": 1786191524,
+  "git_hash": "9ef6d13198af378c45a87e9220936d8fc8bc67e9",
+  "entries": [
+    {
+      "name": "yp_temporal_record",
+      "rust_signature": "(handle: c_int, pid: c_int, event_type: *const c_char, timestamp: c_int) -> c_int",
+      "rust_file": "src/ffi_temporal.rs",
+      "python_wrapper": "yp_temporal_record",
+      "status": "wired"
+    },
+    {
+      "name": "yp_temporal_trending",
+      "rust_signature": "(handle: c_int, _n: c_int) -> *mut c_char",
+      "rust_file": "src/ffi_temporal.rs",
+      "python_wrapper": "yp_temporal_trending",
+      "status": "wired"
+    },
+    {
+      "name": "yp_temporal_history",
+      "rust_signature": "(handle: c_int, pid: c_int) -> *mut c_char",
+      "rust_file": "src/ffi_temporal.rs",
+      "python_wrapper": "yp_temporal_history",
+      "status": "wired"
+    },
+    {
+      "name": "yp_temporal_new",
+      "rust_signature": "() -> c_int",
+      "rust_file": "src/ffi_temporal.rs",
+      "python_wrapper": "yp_temporal_new",
+      "status": "wired"
+    },
+    {
+      "name": "yp_pattern_holo_new",
+      "rust_signature": "(l1: usize, l2: usize, l3: usize, dim: usize) -> *mut c_void",
+      "rust_file": "src/ffi_pattern_hologram.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_pattern_holo_insert",
+      "rust_signature": "(ptr: *mut c_void, pid: u64, embedding: *const f32, len: usize) -> i32",
+      "rust_file": "src/ffi_pattern_hologram.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_pattern_holo_query",
+      "rust_signature": "(ptr: *mut c_void, embedding: *const f32, len: usize,\n    top_k: usize, out_ids: *mut u64, out_scores: *mut f32, out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_pattern_hologram.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_pattern_holo_free",
+      "rust_signature": "(ptr: *mut c_void) -> void",
+      "rust_file": "src/ffi_pattern_hologram.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_pattern_holo_len",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_pattern_hologram.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_pattern_holo_vault_count",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_pattern_hologram.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_shard_new",
+      "rust_signature": "(_n_shards: c_int, _dim: c_int, _capacity: c_int) -> c_int",
+      "rust_file": "src/ffi_shard.rs",
+      "python_wrapper": "yp_shard_new",
+      "status": "wired"
+    },
+    {
+      "name": "yp_shard_drop",
+      "rust_signature": "(handle: c_int) -> c_int",
+      "rust_file": "src/ffi_shard.rs",
+      "python_wrapper": "yp_shard_drop",
+      "status": "wired"
+    },
+    {
+      "name": "yp_shard_insert",
+      "rust_signature": "(handle: c_int, vec: *const c_char, len: usize, id: c_int) -> c_int",
+      "rust_file": "src/ffi_shard.rs",
+      "python_wrapper": "yp_shard_insert",
+      "status": "wired"
+    },
+    {
+      "name": "yp_shard_query",
+      "rust_signature": "(handle: c_int, _vec: *const c_char, _len: usize, k: usize) -> *mut c_char",
+      "rust_file": "src/ffi_shard.rs",
+      "python_wrapper": "yp_shard_query",
+      "status": "wired"
+    },
+    {
+      "name": "yp_mesh_strengthen_edge",
+      "rust_signature": "(paper_a: u64, paper_b: u64, _delta: f32) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_mesh_strengthen_edge",
+      "status": "wired"
+    },
+    {
+      "name": "yp_mesh_get_gravity",
+      "rust_signature": "(paper_id: u64) -> u64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_mesh_get_gravity",
+      "status": "wired"
+    },
+    {
+      "name": "yp_mesh_set_gravity",
+      "rust_signature": "(paper_id: u64, gravity: u64, ts: u64) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_mesh_set_gravity",
+      "status": "wired"
+    },
+    {
+      "name": "yp_mesh_reinsert",
+      "rust_signature": "(paper_id: u64, new_bucket: u32) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_mesh_reinsert",
+      "status": "wired"
+    },
+    {
+      "name": "yp_mesh_get_logical_bucket",
+      "rust_signature": "(paper_id: u64) -> u32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_mesh_get_logical_bucket",
+      "status": "wired"
+    },
+    {
+      "name": "yp_mesh_top_cooccur",
+      "rust_signature": "(paper_id: u64) -> u64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_mesh_top_cooccur",
+      "status": "wired"
+    },
+    {
+      "name": "yp_mesh_dynamic_bucket_count",
+      "rust_signature": "() -> u64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_mesh_dynamic_bucket_count",
+      "status": "wired"
+    },
+    {
+      "name": "yp_tensor_spectral_build",
+      "rust_signature": "() -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_tensor_spectral_build",
+      "status": "wired"
+    },
+    {
+      "name": "yp_tensor_spectral_query",
+      "rust_signature": "(pap_hex: *const c_char, top_k: usize) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_tensor_spectral_query",
+      "status": "wired"
+    },
+    {
+      "name": "yp_multi_base_crystal_build",
+      "rust_signature": "() -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_multi_base_crystal_build",
+      "status": "wired"
+    },
+    {
+      "name": "yp_multi_base_crystal_query",
+      "rust_signature": "(pap_hex: *const c_char, top_k: usize) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_multi_base_crystal_query",
+      "status": "wired"
+    },
+    {
+      "name": "yp_hologram_build",
+      "rust_signature": "() -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_hologram_build",
+      "status": "wired"
+    },
+    {
+      "name": "yp_hologram_query",
+      "rust_signature": "(pap_hex: *const c_char, top_k: usize) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_hologram_query",
+      "status": "wired"
+    },
+    {
+      "name": "yp_unified_mesh_new",
+      "rust_signature": "(coarse_cap: u32, fine_cap: u32) -> *mut c_void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_unified_mesh_new",
+      "status": "wired"
+    },
+    {
+      "name": "yp_unified_mesh_new_512",
+      "rust_signature": "(coarse_cap: u32, fine_cap: u32) -> *mut c_void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_unified_mesh_new_512",
+      "status": "wired"
+    },
+    {
+      "name": "yp_unified_mesh_free",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_unified_mesh_free",
+      "status": "wired"
+    },
+    {
+      "name": "yp_unified_mesh_insert_512",
+      "rust_signature": "(handle: *mut c_void,\n    _title: *const c_char,\n    hash_hex: *const c_char,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_mesh_query_512",
+      "rust_signature": "(handle: *mut c_void,\n    hash_hex: *const c_char,\n    len: usize,\n    top_k: u32,) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_unified_mesh_query_512",
+      "status": "wired"
+    },
+    {
+      "name": "yp_unified_mesh_build_edges",
+      "rust_signature": "(handle: *mut c_void, max_edges: i32) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_mesh_build_edges_pruned",
+      "rust_signature": "(_handle: *mut c_void,\n    _max_edges: i32,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_mesh_save",
+      "rust_signature": "(handle: *mut c_void, path: *const c_char) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_unified_mesh_save",
+      "status": "wired"
+    },
+    {
+      "name": "yp_unified_mesh_load",
+      "rust_signature": "(handle: *mut c_void, path: *const c_char) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_mesh_edges_json",
+      "rust_signature": "(handle: *mut c_void) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_mesh_insert_batch",
+      "rust_signature": "(handle: *mut c_void,\n    _titles: *const *const c_char,\n    hashes: *const *const c_char,\n    count: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_mesh_query_direct",
+      "rust_signature": "(handle: *mut c_void,\n    hash_hex: *const c_char,\n    len: usize,\n    _top_k: u32,) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_mesh_query_geometric",
+      "rust_signature": "(handle: *mut c_void,\n    hash_hex: *const c_char,\n    len: usize,\n    top_k: u32,) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_mesh_query_fast",
+      "rust_signature": "(handle: *mut c_void,\n    hash_hex: *const c_char,\n    len: usize,\n    top_k: u32,) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_insert_to_mesh_bytes",
+      "rust_signature": "(id: u64,\n    coarse: *const c_char,\n    coarse_len: usize,\n    fine: *const c_char,\n    fine_len: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_query_mesh_bytes",
+      "rust_signature": "(hash128: *const c_char,\n    hash128_len: usize,\n    hash512: *const c_char,\n    hash512_len: usize,\n    top_k: i32,\n    _max_candidates: i32,\n    out_buf: *mut c_char,\n    out_len: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_pq_insert",
+      "rust_signature": "(id: u64,\n    coarse: *const c_char,\n    coarse_len: usize,\n    fine: *const c_char,\n    fine_len: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_hybrid_build_edges",
+      "rust_signature": "(max_edges: i32) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_hybrid_save",
+      "rust_signature": "(path: *const c_char) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_new",
+      "rust_signature": "(_shard_size: usize) -> *mut c_void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_free",
+      "rust_signature": "(_handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_build",
+      "rust_signature": "(_handle: *mut c_void,\n    _ids_128: *const u64,\n    _n_128: usize,\n    _paps_128: *const u8,\n    _len_128: usize,\n    _ids_512: *const u64,\n    _n_512: usize,\n    _paps_512: *const u8,\n    _len_512: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_query_buf",
+      "rust_signature": "(_handle: *mut c_void,\n    _pap_128: *const u8,\n    _pap_512: *const u8,\n    _top_k: usize,\n    _out_buf: *mut c_char,\n    _out_len: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cross_check_build",
+      "rust_signature": "(_handle: *mut c_void) -> i64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cross_check_drop",
+      "rust_signature": "(_handle: *mut c_void) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cross_check_stats_json",
+      "rust_signature": "(_handle: *mut c_void) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cross_check_links_json",
+      "rust_signature": "(_handle: *mut c_void) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_prime_overlay_build",
+      "rust_signature": "(_handle: *mut c_void) -> i64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_prime_overlay_drop",
+      "rust_signature": "(_handle: *mut c_void) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_benchmark_geometric",
+      "rust_signature": "(_handle: *mut c_void,\n    _hash_hex: *const c_char,\n    _len: usize,\n    _top_k: u32,\n    _out_buf: *mut c_char,\n    _out_len: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_spectral_query",
+      "rust_signature": "(_query_ptr: *const u8,\n    _query_len: usize,\n    _candidates_ptr: *const u64,\n    _candidates_len: usize,\n    _scores_ptr: *mut f32,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_hopfield_filter",
+      "rust_signature": "(query_hash: *const u8,\n    candidate_hashes: *const u8,\n    n_candidates: usize,\n    threshold: u32,) -> HopfieldFilterResult",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_free_u32_array",
+      "rust_signature": "(ptr: *mut u32, len: usize) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_insert_with_col",
+      "rust_signature": "(id: u64,\n    _col_id: *const c_char,\n    _col_len: usize,\n    coarse: *const c_char,\n    coarse_len: usize,\n    fine: *const c_char,\n    fine_len: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "crystal_create",
+      "rust_signature": "() -> *mut c_void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "crystal_destroy",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "crystal_insert",
+      "rust_signature": "(handle: *mut c_void,\n    id: u64,\n    hash_bytes: *const c_char,\n    len: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "crystal_insert_batch",
+      "rust_signature": "(handle: *mut c_void,\n    ids: *const u64,\n    paps: *const c_char,\n    total_len: usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "crystal_query_direct",
+      "rust_signature": "(handle: *mut c_void,\n    hash_bytes: *const c_char,\n    len: usize,) -> u64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "crystal_query_crystal",
+      "rust_signature": "(handle: *mut c_void,\n    hash_bytes: *const c_char,\n    len: usize,) -> u64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "crystal_get_neighbors",
+      "rust_signature": "(handle: *mut c_void,\n    entity_id: u64,\n    out_ids: *mut u64,\n    out_count: *mut usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "crystal_build_spectral",
+      "rust_signature": "(handle: *mut c_void) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_query_auto_with_trinity_hint",
+      "rust_signature": "(query_id: u64,\n    pap_128_ptr: *const u8,\n    pap_512_ptr: *const u8,\n    top_k: usize,\n    out_scores: *mut f32,\n    out_ids: *mut u64,\n    out_len: *mut usize,) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_compute_bucket_128",
+      "rust_signature": "(pap: *const u8) -> u32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_compute_bucket_512",
+      "rust_signature": "(pap: *const u8) -> u32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_predictor_learn",
+      "rust_signature": "(query: *const std::os::raw::c_char, bucket: u32) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_predictor_query",
+      "rust_signature": "(query: *const std::os::raw::c_char, confidence_out: *mut f32) -> u32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_predictor_set_threshold",
+      "rust_signature": "(confidence: f32, min_votes: usize) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_predictor_set_congruence_filter",
+      "rust_signature": "(enabled: c_int) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_congruence_bucket_gate",
+      "rust_signature": "(bucket: u32) -> f32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_congruence_pap_agreement",
+      "rust_signature": "(pap_a: *const u8, pap_b: *const u8) -> f32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_energize",
+      "rust_signature": "(bucket: u32, amount: f32) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_decay",
+      "rust_signature": "(decay_factor: f32) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_get",
+      "rust_signature": "(bucket: u32) -> f32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_total",
+      "rust_signature": "() -> f32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_snapshot",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_restore",
+      "rust_signature": "(json: *const c_char) -> c_int",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_delta",
+      "rust_signature": "(old_json: *const c_char) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_temporal_record",
+      "rust_signature": "(ts: u64, path: *const c_char) -> u64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_temporal_record",
+      "status": "wired"
+    },
+    {
+      "name": "yp_temporal_trending",
+      "rust_signature": "(since: u64) -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_temporal_trending",
+      "status": "wired"
+    },
+    {
+      "name": "yp_temporal_history",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": "yp_temporal_history",
+      "status": "wired"
+    },
+    {
+      "name": "yp_predictor_metrics",
+      "rust_signature": "(hits: *mut u64, misses: *mut u64, char3: *mut u64) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_predictor_save",
+      "rust_signature": "(path: *const std::os::raw::c_char) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_predictor_load",
+      "rust_signature": "(path: *const std::os::raw::c_char) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_spectral_eigenvectors",
+      "rust_signature": "(out_ptr: *mut f32, max_dims: usize) -> usize",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_decay_gravity",
+      "rust_signature": "(decay_factor: f32) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_geometric_score",
+      "rust_signature": "(a_ptr: *const f32,\n    b_ptr: *const f32,\n    dim: usize,) -> f32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_new",
+      "rust_signature": "(capacity: usize) -> *mut HybridMesh384Handle",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_insert",
+      "rust_signature": "(handle: *mut HybridMesh384Handle,\n    id: u64,\n    pap: *const u8,\n    pap_len: usize,) -> bool",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_query_direct",
+      "rust_signature": "(handle: *const HybridMesh384Handle,\n    pap: *const u8,\n    pap_len: usize,) -> i64",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_query_k",
+      "rust_signature": "(handle: *const HybridMesh384Handle,\n    pap: *const u8,\n    pap_len: usize,\n    k: usize,\n    out_ids: *mut u64,\n    out_scores: *mut u32,\n    out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_len",
+      "rust_signature": "(handle: *const HybridMesh384Handle) -> usize",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_free",
+      "rust_signature": "(handle: *mut HybridMesh384Handle) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_new_with_embeddings",
+      "rust_signature": "(capacity: usize, emb_dim: usize) -> *mut HybridMesh384Handle",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_insert_with_embedding",
+      "rust_signature": "(handle: *mut HybridMesh384Handle,\n    id: u64,\n    pap: *const u8,\n    pap_len: usize,\n    embedding: *const f32,\n    emb_len: usize,) -> bool",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh384_search_with_rerank",
+      "rust_signature": "(handle: *const HybridMesh384Handle,\n    pap: *const u8,\n    pap_len: usize,\n    query_embedding: *const f32,\n    emb_len: usize,\n    k_fast: usize,\n    n_final: usize,\n    out_ids: *mut u64,\n    out_scores: *mut f32,\n    out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_hnsw384_insert_batch",
+      "rust_signature": "(handle: *mut BinaryHNSW384,\n    ids: *const u64,\n    paps: *const u8,\n    n: usize,) -> usize",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_hnsw384_rebuild",
+      "rust_signature": "(handle: *mut BinaryHNSW384,\n    ids: *const u64,\n    paps: *const u8,\n    n: usize,) -> usize",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_beacon_index_new",
+      "rust_signature": "(_capacity: u32) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_beacon_index_insert",
+      "rust_signature": "(hash_ptr: *const u8,\n    hash_len: usize,\n    id: u32,\n    tag: u8,) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_beacon_index_search",
+      "rust_signature": "(hash_ptr: *const u8,\n    hash_len: usize,\n    k: u32,\n    out_ids: *mut u32,\n    out_dists: *mut u32,\n    out_tags: *mut u8,\n    out_count: *mut u32,) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_beacon_index_count",
+      "rust_signature": "() -> u32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_beacon_index_get_hash",
+      "rust_signature": "(node_id: u32,\n    out_hash: *mut u8,) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_sah_eigenvector_to_hash",
+      "rust_signature": "(vec_ptr: *const f32,\n    vec_len: usize,\n    rot_ptr: *const f32,\n    rot_len: usize,\n    out_hash: *mut u8,) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_sah_batch_eigenvector_to_hash",
+      "rust_signature": "(vecs_ptr: *const f32,\n    count: usize,\n    vec_dim: usize,\n    rot_ptr: *const f32,\n    rot_len: usize,\n    out_hashes: *mut u8,) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_beacon_index_save",
+      "rust_signature": "(path_ptr: *const u8, path_len: usize) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_beacon_index_load",
+      "rust_signature": "(path_ptr: *const u8, path_len: usize) -> i32",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_health_snapshot",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_free_health_snapshot",
+      "rust_signature": "(ptr: *mut c_char) -> void",
+      "rust_file": "src/ffi_unified.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_holo_cascade_new",
+      "rust_signature": "(l1: usize, l2: usize, l3: usize, dim: usize) -> *mut c_void",
+      "rust_file": "src/ffi_holographic.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_holo_cascade_insert_mirror",
+      "rust_signature": "(ptr: *mut c_void, pid: u64, hash: *const u8, len: usize) -> i32",
+      "rust_file": "src/ffi_holographic.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_holo_cascade_apply_gravity",
+      "rust_signature": "(ptr: *mut c_void, hashes: *const u8, n: usize) -> i32",
+      "rust_file": "src/ffi_holographic.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_holo_cascade_auto_tune_all",
+      "rust_signature": "(ptr: *mut c_void) -> i32",
+      "rust_file": "src/ffi_holographic.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_holo_cascade_query_arrow",
+      "rust_signature": "(ptr: *mut c_void, q: *const u8, qlen: usize,\n    top_k: usize, out_ids: *mut u64, out_scores: *mut f32, out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_holographic.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_holo_cascade_free",
+      "rust_signature": "(ptr: *mut c_void) -> void",
+      "rust_file": "src/ffi_holographic.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_holo_cascade_len",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_holographic.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_holo_cascade_vault_count",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_holographic.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_opq_pq_init",
+      "rust_signature": "(tier: c_int,\n    rotation: *const c_float,\n    d_in: usize,\n    d_out: usize,\n    codebooks: *const c_float,\n    codes: *const c_uchar,\n    n: usize,\n    m: usize,\n    nbits: c_int,) -> c_int",
+      "rust_file": "src/ffi_opq_pq.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_opq_pq_encode",
+      "rust_signature": "(tier: c_int,\n    embedding: *const c_float,\n    d_in: usize,\n    out_code: *mut c_uchar,) -> c_int",
+      "rust_file": "src/ffi_opq_pq.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_opq_pq_query",
+      "rust_signature": "(tier: c_int,\n    embedding: *const c_float,\n    d_in: usize,\n    top_k: usize,\n    out_ids: *mut c_uint,\n    out_scores: *mut c_float,) -> c_int",
+      "rust_file": "src/ffi_opq_pq.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_opq_pq_rerank",
+      "rust_signature": "(tier: c_int,\n    embedding: *const c_float,\n    d_in: usize,\n    candidate_ids: *const c_uint,\n    n_candidates: usize,\n    out_ids: *mut c_uint,\n    out_scores: *mut c_float,) -> c_int",
+      "rust_file": "src/ffi_opq_pq.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_opq_pq_free_string",
+      "rust_signature": "(s: *mut c_char) -> void",
+      "rust_file": "src/ffi_opq_pq.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_init",
+      "rust_signature": "(_dim: c_int, _capacity: c_int) -> c_int",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_build_from_file",
+      "rust_signature": "(_path: *const c_char) -> c_int",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_query",
+      "rust_signature": "(_handle: c_int, _vec: *const c_char, _len: usize, _top_k: c_int) -> *mut c_char",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_query_batch",
+      "rust_signature": "(_handle: c_int, _vecs: *const c_char, _len: usize, _n: c_int, _top_k: c_int) -> *mut c_char",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_stats",
+      "rust_signature": "(_handle: c_int) -> *mut c_char",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_health",
+      "rust_signature": "(_handle: c_int) -> c_int",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_persist",
+      "rust_signature": "(_handle: c_int, _path: *const c_char) -> c_int",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_free_string",
+      "rust_signature": "(s: *mut c_char) -> void",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_insert",
+      "rust_signature": "(handle: c_int, vec: *const c_char, len: usize, id: c_int) -> c_int",
+      "rust_file": "src/ffi_flat.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "mirror_mesh_init_with_thresholds",
+      "rust_signature": "(t0: u32, t1: u32, t2: u32) -> i32",
+      "rust_file": "src/lib.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "mirror_mesh_init",
+      "rust_signature": "() -> i32",
+      "rust_file": "src/lib.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "mirror_mesh_add_paper",
+      "rust_signature": "(data: *const u8, len: usize) -> i32",
+      "rust_file": "src/lib.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "mirror_mesh_query",
+      "rust_signature": "(data: *const u8,\n    len: usize,\n    result: *mut u8,\n    result_len: usize,) -> i32",
+      "rust_file": "src/lib.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "mirror_mesh_stats",
+      "rust_signature": "() -> u64",
+      "rust_file": "src/lib.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "mirror_mesh_encode",
+      "rust_signature": "(data: *const u8, len: usize, out: *mut u8) -> i32",
+      "rust_file": "src/lib.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_optical_cascade_new",
+      "rust_signature": "(l1: usize, l2: usize, l3: usize) -> *mut c_void",
+      "rust_file": "src/ffi_optical_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_optical_cascade_insert",
+      "rust_signature": "(ptr: *mut c_void, pid: u64, embedding: *const f32, dim: usize) -> i32",
+      "rust_file": "src/ffi_optical_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_optical_cascade_query_progressive",
+      "rust_signature": "(ptr: *mut c_void, embedding: *const f32, dim: usize,\n    top_k: usize, out_ids: *mut u64, out_scores: *mut f32, out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_optical_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_optical_cascade_query_full",
+      "rust_signature": "(ptr: *mut c_void, embedding: *const f32, dim: usize,\n    top_k: usize, out_ids: *mut u64, out_scores: *mut f32, out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_optical_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_optical_cascade_free",
+      "rust_signature": "(ptr: *mut c_void) -> void",
+      "rust_file": "src/ffi_optical_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_optical_cascade_len",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_optical_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_optical_cascade_vault_count",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_optical_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "learned_router_new",
+      "rust_signature": "(_capacity: usize) -> *mut c_void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "learned_router_drop",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "learned_router_insert",
+      "rust_signature": "(handle: *mut c_void,\n    id: u64,\n    vec: *const c_char,\n    vec_len: usize,) -> c_int",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "learned_router_query",
+      "rust_signature": "(handle: *mut c_void,\n    _vec: *const c_char,\n    _vec_len: usize,\n    k: usize,) -> *mut c_char",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "self_tuner_new",
+      "rust_signature": "(threshold_us: f64) -> *mut c_void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "self_tuner_drop",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "self_tuner_submit_observation",
+      "rust_signature": "(handle: *mut c_void,\n    metric: f64,\n    cost: f64,) -> c_int",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "self_tuner_propose",
+      "rust_signature": "(handle: *mut c_void) -> *mut c_char",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "drift_detector_new",
+      "rust_signature": "(window_size: usize) -> *mut c_void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "drift_detector_drop",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "drift_detector_record",
+      "rust_signature": "(handle: *mut c_void,\n    vec: *const c_char,\n    vec_len: usize,) -> c_int",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "drift_detector_status",
+      "rust_signature": "(handle: *mut c_void) -> *mut c_char",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "result_cache_new",
+      "rust_signature": "(_capacity: usize) -> *mut c_void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "result_cache_drop",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "result_cache_insert",
+      "rust_signature": "(handle: *mut c_void,\n    key: *const c_char,\n    key_len: usize,\n    value: *const c_char,\n    value_len: usize,) -> c_int",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "result_cache_get",
+      "rust_signature": "(handle: *mut c_void,\n    key: *const c_char,\n    key_len: usize,) -> *mut c_char",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "result_cache_free_value",
+      "rust_signature": "(ptr: *mut c_char) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "engine_feeder_new",
+      "rust_signature": "(capacity: usize) -> *mut c_void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "engine_feeder_drop",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "engine_feeder_submit",
+      "rust_signature": "(handle: *mut c_void,\n    vec: *const c_char,\n    vec_len: usize,\n    id: u64,) -> c_int",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "spectral_coords_build",
+      "rust_signature": "(data: *const c_char,\n    n: usize,\n    dim: usize,) -> *mut c_void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "spectral_coords_drop",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "spectral_coords_query",
+      "rust_signature": "(handle: *mut c_void,\n    qdata: *const c_char,\n    q_len: usize,\n    k: usize,) -> *mut c_char",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "spectral_stage_build",
+      "rust_signature": "(data: *const c_char,\n    n: usize,\n    dim: usize,) -> *mut c_void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "spectral_stage_drop",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "spectral_stage_query",
+      "rust_signature": "(handle: *mut c_void,\n    qdata: *const c_char,\n    q_len: usize,\n    k: usize,) -> *mut c_char",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "query_build",
+      "rust_signature": "(data: *const c_char,\n    n: usize,\n    dim: usize,) -> *mut c_void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "query_drop",
+      "rust_signature": "(handle: *mut c_void) -> void",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "query_search",
+      "rust_signature": "(handle: *mut c_void,\n    qdata: *const c_char,\n    q_len: usize,\n    k: usize,) -> *mut c_char",
+      "rust_file": "src/ffi_autopoiesis.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_predictor_set_congruence_filter",
+      "rust_signature": "(handle: c_int, enable: c_int) -> c_int",
+      "rust_file": "src/ffi_predictor.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_init",
+      "rust_signature": "() -> void",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_query_fast",
+      "rust_signature": "(vector: *const u8,\n    len: usize,\n    out_cell: *mut u64,\n    out_layer: *mut i32,) -> f64",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_learn",
+      "rust_signature": "(vector: *const u8, len: usize, exact_cell: u64) -> void",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_query_batch",
+      "rust_signature": "(vectors: *const u8,      // flat: n * 64 bytes\n    n: usize,\n    out_cells: *mut u64,      // n uint64s\n    out_layers: *mut i32,    // n int32s) -> f64",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_stats_json",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_free_string",
+      "rust_signature": "(s: *mut c_char) -> void",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_print_stats",
+      "rust_signature": "() -> void",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_save",
+      "rust_signature": "(path: *const c_char) -> i32",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_load",
+      "rust_signature": "(path: *const c_char) -> i32",
+      "rust_file": "src/cheat_sheet_cascade.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_dynamic_mesh_new",
+      "rust_signature": "(_dim: c_int, _capacity: c_int) -> c_int",
+      "rust_file": "src/ffi_dynamic_mesh.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_dynamic_mesh_drop",
+      "rust_signature": "(handle: c_int) -> c_int",
+      "rust_file": "src/ffi_dynamic_mesh.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_dynamic_mesh_insert",
+      "rust_signature": "(handle: c_int, vec: *const c_char, len: usize, id: c_int) -> c_int",
+      "rust_file": "src/ffi_dynamic_mesh.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_dynamic_mesh_query",
+      "rust_signature": "(handle: c_int, _vec: *const c_char, _len: usize, k: usize) -> *mut c_char",
+      "rust_file": "src/ffi_dynamic_mesh.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_proof_of_life",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_encode_text",
+      "rust_signature": "(text: *const c_char) -> *mut c_char",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_insert_paper",
+      "rust_signature": "(id: *const c_char,\n    hash128: *const c_char,\n    hash512: *const c_char,\n    metadata: *const c_char,) -> i32",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_insert_to_mesh",
+      "rust_signature": "(id: *const c_char,\n    hash128: *const c_char,\n    hash512: *const c_char,) -> i32",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_build_edges",
+      "rust_signature": "(max_edges: i32) -> i32",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_query_mesh",
+      "rust_signature": "(hash128: *const c_char,\n    hash512: *const c_char,\n    top_k: i32,) -> *mut c_char",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_enable_drift_detection",
+      "rust_signature": "(window_size: i32,\n    alert_threshold: f64,\n    min_samples: i32,) -> i32",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_record_drift",
+      "rust_signature": "(correct: i32) -> i32",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_drift_status",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_count",
+      "rust_signature": "() -> libc::c_int",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_enable_sharding",
+      "rust_signature": "(cold_path: *const c_char, hot_ratio: f64, pre_fault: i32) -> i32",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_query_sharded",
+      "rust_signature": "(hash512: *const c_char) -> *mut c_char",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_save_mesh",
+      "rust_signature": "(path: *const c_char) -> i32",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_load_mesh",
+      "rust_signature": "(path: *const c_char) -> i32",
+      "rust_file": "src/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_new",
+      "rust_signature": "(_depth: c_int, _width: c_int) -> c_int",
+      "rust_file": "src/ffi_cascade_index.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_drop",
+      "rust_signature": "(handle: c_int) -> c_int",
+      "rust_file": "src/ffi_cascade_index.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_insert",
+      "rust_signature": "(handle: c_int, vec: *const c_char, len: usize, id: c_int) -> c_int",
+      "rust_file": "src/ffi_cascade_index.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cascade_query",
+      "rust_signature": "(handle: c_int, _vec: *const c_char, _len: usize, k: usize) -> *mut c_char",
+      "rust_file": "src/ffi_cascade_index.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_init",
+      "rust_signature": "() -> c_int",
+      "rust_file": "src/flat_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_build_from_file",
+      "rust_signature": "(path: *const c_char, n: c_uint) -> c_int",
+      "rust_file": "src/flat_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_query",
+      "rust_signature": "(cell_id: u64) -> *mut c_char",
+      "rust_file": "src/flat_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_query_batch",
+      "rust_signature": "(cell_ids: *const u64, count: c_uint) -> *mut c_char",
+      "rust_file": "src/flat_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_stats",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/flat_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_health",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/flat_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_persist",
+      "rust_signature": "(path: *const c_char) -> c_int",
+      "rust_file": "src/flat_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_flat_free_string",
+      "rust_signature": "(s: *mut c_char) -> void",
+      "rust_file": "src/flat_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_energize",
+      "rust_signature": "(handle: c_int, pid: c_int, amount: c_int) -> c_int",
+      "rust_file": "src/ffi_energy.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_decay",
+      "rust_signature": "(handle: c_int, pid: c_int, amount: c_int) -> c_int",
+      "rust_file": "src/ffi_energy.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_get",
+      "rust_signature": "(handle: c_int, pid: c_int) -> c_int",
+      "rust_file": "src/ffi_energy.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_total",
+      "rust_signature": "(handle: c_int) -> c_int",
+      "rust_file": "src/ffi_energy.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_energy_new",
+      "rust_signature": "() -> c_int",
+      "rust_file": "src/ffi_energy.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_spectral_holo_new",
+      "rust_signature": "(basis: *const f32, d: usize, k: usize,\n    projections: *const f32, n: usize,) -> *mut c_void",
+      "rust_file": "src/ffi_spectral_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_spectral_holo_query_direct",
+      "rust_signature": "(ptr: *mut c_void, query: *const f32, dim: usize,\n    top_k: usize, out_ids: *mut u64, out_scores: *mut f32, out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_spectral_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_spectral_holo_query_diffusion",
+      "rust_signature": "(ptr: *mut c_void, query: *const f32, dim: usize,\n    top_k: usize, out_ids: *mut u64, out_scores: *mut f32, out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_spectral_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_spectral_holo_free",
+      "rust_signature": "(ptr: *mut c_void) -> void",
+      "rust_file": "src/ffi_spectral_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_spectral_holo_len",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_spectral_holo.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cymatics_new",
+      "rust_signature": "(l1: usize, l2: usize, l3: usize) -> *mut c_void",
+      "rust_file": "src/ffi_cymatics.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cymatics_insert_meta",
+      "rust_signature": "(ptr: *mut c_void, pid: u64,\n    embedding: *const f32, emb_dim: usize,\n    first_letter: u8, word_count: u8, char_count: u16, year: u16,) -> i32",
+      "rust_file": "src/ffi_cymatics.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cymatics_query_meta",
+      "rust_signature": "(ptr: *mut c_void,\n    embedding: *const f32, emb_dim: usize,\n    first_letter: u8, word_count: u8, char_count: u16, year: u16,\n    top_k: usize, out_ids: *mut u64, out_scores: *mut f32, out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_cymatics.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cymatics_free",
+      "rust_signature": "(ptr: *mut c_void) -> void",
+      "rust_file": "src/ffi_cymatics.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cymatics_len",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_cymatics.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_cymatics_field_count",
+      "rust_signature": "(ptr: *mut c_void) -> usize",
+      "rust_file": "src/ffi_cymatics.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_congruence_bucket_gate",
+      "rust_signature": "(bucket_id: c_int, hash_prefix: *const c_char, len: usize) -> c_int",
+      "rust_file": "src/ffi_congruence.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_congruence_pap_agreement",
+      "rust_signature": "(pap1: *const c_char, len1: usize, pap2: *const c_char, len2: usize) -> c_int",
+      "rust_file": "src/ffi_congruence.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_temporal_submit",
+      "rust_signature": "(query_ptr: *const u8, query_len: usize) -> u64",
+      "rust_file": "src/async_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_temporal_poll",
+      "rust_signature": "(token: u64,\n    out_ptr: *mut u8,\n    out_cap: usize,) -> i32",
+      "rust_file": "src/async_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_confidence_score",
+      "rust_signature": "(pap_128: *const u8) -> f32",
+      "rust_file": "src/async_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_confidence_score_fast",
+      "rust_signature": "(pap_128: *const u8) -> f32",
+      "rust_file": "src/async_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_fast_path_eligible",
+      "rust_signature": "(pap_128: *const u8,\n    pap_512: *const u8,\n    top_k: usize,) -> i32",
+      "rust_file": "src/async_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_temporal_gc",
+      "rust_signature": "() -> i32",
+      "rust_file": "src/async_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_init",
+      "rust_signature": "() -> c_int",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_build_flat",
+      "rust_signature": "(ids: *const u64,\n    hashes: *const u8,\n    count: c_uint,) -> c_int",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_build_with_watchdog_flat",
+      "rust_signature": "(ids: *const u64,\n    hashes: *const u8,\n    count: c_uint,) -> c_int",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_build_from_file",
+      "rust_signature": "(path: *const c_char,\n    n: c_uint,\n    hash_len: c_uint,\n    sequential: c_int,) -> c_int",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_build",
+      "rust_signature": "(paps: *const u8, count: c_uint) -> c_int",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_query",
+      "rust_signature": "(cell_id: u64) -> *mut c_char",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_status",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_watchdog_status",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_ism_free_string",
+      "rust_signature": "(s: *mut c_char) -> void",
+      "rust_file": "src/ism_ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_snapshot",
+      "rust_signature": "(handle: c_int) -> *mut c_char",
+      "rust_file": "src/ffi_mesh_snapshot.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_restore",
+      "rust_signature": "(handle: c_int, snapshot: *const c_char, len: usize) -> c_int",
+      "rust_file": "src/ffi_mesh_snapshot.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_delta",
+      "rust_signature": "(handle: c_int, other: c_int) -> *mut c_char",
+      "rust_file": "src/ffi_mesh_snapshot.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_mesh_snapshot_new",
+      "rust_signature": "() -> c_int",
+      "rust_file": "src/ffi_mesh_snapshot.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_tuner_new",
+      "rust_signature": "(threshold_us: f64) -> *mut c_void",
+      "rust_file": "src/self_tuner.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_tuner_free",
+      "rust_signature": "(ptr: *mut c_void) -> void",
+      "rust_file": "src/self_tuner.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_tuner_submit_observation",
+      "rust_signature": "(ptr: *mut c_void,\n    json: *const i8,) -> *mut i8",
+      "rust_file": "src/self_tuner.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_tuner_propose",
+      "rust_signature": "(ptr: *mut c_void) -> *mut i8",
+      "rust_file": "src/self_tuner.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_tuner_submit_evaluation",
+      "rust_signature": "(ptr: *mut c_void,\n    json: *const i8,) -> *mut i8",
+      "rust_file": "src/self_tuner.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_tuner_free_string",
+      "rust_signature": "(ptr: *mut i8) -> void",
+      "rust_file": "src/self_tuner.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_new",
+      "rust_signature": "() -> *mut c_void",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_free",
+      "rust_signature": "(index: *mut c_void) -> void",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_count",
+      "rust_signature": "(index: *mut c_void) -> usize",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_insert",
+      "rust_signature": "(index: *mut c_void,\n    id: u64,\n    hash: *const u8,\n    hash_len: usize,) -> i32",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_search",
+      "rust_signature": "(index: *mut c_void,\n    query: *const u8,\n    query_len: usize,\n    k: usize,\n    out_ids: *mut u64,\n    out_dists: *mut u32,\n    out_cap: usize,) -> usize",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_insert_batch",
+      "rust_signature": "(handle: *mut c_void,\n    ids: *const u64,\n    hashes: *const u8,\n    n: usize,\n    hash_bytes: usize,) -> i32",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_new_with_params",
+      "rust_signature": "(m: usize,\n    ef_construction: usize,\n    ef_search: usize,) -> *mut c_void",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_get_hash",
+      "rust_signature": "(handle: *mut c_void,\n    node_id: i64,\n    out_hash: *mut u8,) -> i32",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_save",
+      "rust_signature": "(handle: *mut c_void,\n    path: *const std::ffi::c_char,) -> i32",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_binary_hnsw_load",
+      "rust_signature": "(handle: *mut c_void,\n    path: *const std::ffi::c_char,) -> i32",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_unified_query_blend",
+      "rust_signature": "(qhash: *const u8,\n    paper_hash: *const u8,\n    mind_hash: *const u8,\n    out_score: *mut f32,) -> i32",
+      "rust_file": "src/ffi_binary_hnsw.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_init",
+      "rust_signature": "() -> *mut c_void",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_wallet_status",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_is_canonicalized",
+      "rust_signature": "(pattern_json: *const c_char) -> c_int",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_record_query",
+      "rust_signature": "(query_json: *const c_char) -> c_int",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_inject_conjecture",
+      "rust_signature": "(json_ptr: *const c_char) -> c_int",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_conjecture_report",
+      "rust_signature": "() -> *mut c_char",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_canonicalized_count",
+      "rust_signature": "() -> u64",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_provenance_chain_len",
+      "rust_signature": "() -> u64",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_free_string",
+      "rust_signature": "(s: *mut c_char) -> void",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_predict_bucket",
+      "rust_signature": "(query_id: u64) -> c_int",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    },
+    {
+      "name": "yp_trinity_record_result",
+      "rust_signature": "(query_id: u64, predicted: c_int, actual: c_int) -> void",
+      "rust_file": "src/trinity/ffi.rs",
+      "python_wrapper": null,
+      "status": "missing"
+    }
+  ],
+  "summary": {
+    "total_rust_ffi": 285,
+    "wired": 29,
+    "missing": 256
+  }
+}
