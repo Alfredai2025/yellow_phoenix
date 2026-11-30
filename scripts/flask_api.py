@@ -21,7 +21,7 @@ CORS(app)  # allow browser to call from any origin
 
 print("[api] Loading YPEngine (this may take 10s on cold start)...")
 t0 = time.time()
-engine = YPEngine(db_path="data/phoenix_arxiv_1m.db")
+engine = YPEngine()  # 2026-11-30: current bridge signature (lazy load); db_path arg removed in spectral rewiring
 print(f"[api] Engine ready in {time.time()-t0:.2f}s")
 
 _autonomic_agent: AutonomicAgent = None
