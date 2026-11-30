@@ -174,6 +174,22 @@ def _record_fail(st, target):
     tf[target] = tf.get(target, 0) + 1
 
 
+# 2026-11-30 skill-draft hook: every successful promotion leaves a lesson draft
+def _draft_skill(pid, target, desc):
+    try:
+        d = os.path.join(BASE, "skills", "_drafts")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, pid + ".md")
+        with open(p, "w") as f:
+            f.write("---\nname: " + pid + "\ndescription: DRAFT lesson from autonomous promotion of "
+                    + target + " — review and promote into a real skill or delete.\n---\n\n"
+                    "# Lesson: " + desc + "\n\nPromoted autonomously by the thought loop ("
+                    + pid + "). What worked, what the gates caught, and the reusable procedure "
+                    "belong here — human review required before this becomes a live skill.\n")
+        say(f"skill draft written: skills/_drafts/{pid}.md")
+    except Exception as e:
+        say(f"skill draft failed (non-fatal): {e}")
+
 def design(pid, target, mtype, desc, rationale, risk):
     cached = os.path.join(DESIGNED, pid + ".py")
     if os.path.exists(cached):
