@@ -48,6 +48,10 @@ class Mutator:
                 reviewed_at REAL
             )
         """)
+        # 2026-11-30 dedup migration: repetition counter for identical proposals
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(proposals)")]
+        if "seen_count" not in cols:
+            conn.execute("ALTER TABLE proposals ADD COLUMN seen_count INTEGER DEFAULT 1")
         conn.commit()
         conn.close()
 
@@ -83,8 +87,11 @@ class Mutator:
                 rationale="System is over-polling; event-driven would reduce CPU"
             ))
 
-        # Rule 3: If backlog > 50, propose janitor tuning
-        backlog = state.get("cycle_count", 0)
+        # Rule 3: If REAL tracked-event backlog > 50, propose janitor tuning.
+        # 2026-11-30 fix: was state["cycle_count"] — a monotonic loop counter
+        # mislabeled as "backlog"; it fired every cycle forever (7,500 identical
+        # proposals). event_decay_rates tracks live events: empty = no backlog.
+        backlog = len(state.get("event_decay_rates", {}))
         if backlog > 50:
             proposals.append(MutationProposal(
                 id=f"janitor_tune_{int(time.time())}",
@@ -109,10 +116,23 @@ class Mutator:
     def _store_proposals(self, proposals: list[MutationProposal]):
         conn = sqlite3.connect(str(self.proposals_db))
         for p in proposals:
-            conn.execute(
-                "INSERT OR REPLACE INTO proposals (id, target, mutation_type, description, diff, risk_score, rationale, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (p.id, p.target, p.mutation_type, p.description, p.diff, p.risk_score, p.rationale, p.created_at)
-            )
+            # 2026-11-30 dedup gate ("realize it is the same thing"): an identical
+            # pending idea bumps its repetition counter instead of refiling —
+            # repetition becomes evidence (a stuck rule), not fake new ideas.
+            row = conn.execute(
+                "SELECT id FROM proposals WHERE target=? AND description=? AND status='pending' LIMIT 1",
+                (p.target, p.description),
+            ).fetchone()
+            if row:
+                conn.execute(
+                    "UPDATE proposals SET seen_count=COALESCE(seen_count,1)+1, created_at=? WHERE id=?",
+                    (p.created_at, row[0]),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO proposals (id, target, mutation_type, description, diff, risk_score, rationale, created_at, seen_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                    (p.id, p.target, p.mutation_type, p.description, p.diff, p.risk_score, p.rationale, p.created_at)
+                )
         conn.commit()
         conn.close()
 
