@@ -37,6 +37,12 @@ Legend: ✅ connected · 🔌 unconnected (buildable) · 💤 dormant on BOTH (s
 | 24 | The brain (thought_loop) | scripts/thought_loop.py + llm_consult.py (user+server-Kimi build) | autonomous idea→design→gates→promote loop | drawer + sandbox + SiliconFlow | n/a (born on server) | ✅ LIVE + HARNESSED 2026-11-30 (yp-brain.service, caged, gatus) | done |
 | 25 | Full-body R1 | autopoiesis_full_server.py | all 13 senses + 5/7 hands (process+rebuild_hnsw untie after E2 control) | the organism itself | ✅ Mac design | ✅ LIVE 2026-11-30 21:37 — critical=0, growth awake, wiring_health seeing | done; 2 hands pending control |
 
+| 26 | Ops: state snapshot | yp-snapshot.timer → /root/yp_state/snapshot.sh | STATE_server.md every 30min + attack watch | /root/yp_state/ | n/a | ✅ LIVE (timer) | done |
+| 27 | Ops: morning digest | yp-digest.timer → daily_digest.sh | 07:00 AI-written digest email | Resend | n/a | ✅ LIVE (timer) | done |
+| 28 | Ops: gatus heartbeats | yp-gatus-push.timer → gatus_push.sh | service heartbeats → gatus | gatus :3001 | n/a | ✅ LIVE (timer) | done |
+| 29 | Ops: command center | yp-command.service → /root/yellow_command/server.py | the live dashboard (:8377) + self-discovery + self-policing | localhost:8377 | n/a | ✅ LIVE | done — self-evolving (layer 1+2) |
+| 30 | Ops: the organism service | yp-autopoiesis.service → autopoiesis_full_server.py | the full-body continuous run | the organism | n/a | ✅ LIVE (caged 2core/12G) | done |
+
 ## Reading
 - The organism's first-breath alarms (api_unresponsive, arxiv_db_missing, hnsw_stale) map to
   rows 1, 2, 4 — its shopping list is exactly rows 1→2→4 in priority order.
