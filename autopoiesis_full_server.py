@@ -62,6 +62,24 @@ def main() -> int:
     }
     agent = AutonomicAgent(sensors=sensors, actuators=actuators)
 
+    # 2026-11-30 calibrator adoption (orphan restored): SafetyAutoCalibrator
+    # watches the organism's own process — CPU window + drift — via its logger.
+    import os as _os
+    try:
+        from yp_autonomic.calibrator import SafetyAutoCalibrator
+        _cal = SafetyAutoCalibrator(target_pid=_os.getpid())
+        def _cal_loop():
+            while True:
+                try:
+                    _cal.sample_cpu(); _cal._tick_drift()
+                except Exception as _e:
+                    log.warning("calibrator tick: %s", _e)
+                time.sleep(30)
+        threading.Thread(target=_cal_loop, daemon=True).start()
+        log.info("SafetyAutoCalibrator adopted — watching self (pid %s)", _os.getpid())
+    except Exception as _e:
+        log.warning("calibrator adoption failed: %s", _e)
+
     def stop_after():
         time.sleep(365 * 24 * 3600)
         agent.stop()

@@ -181,7 +181,24 @@ def design(pid, target, mtype, desc, rationale, risk):
         return open(cached).read()
     src = open(os.path.join(BASE, target)).read()
     orig_names = _surface(src)
+    skills_ctx = ""
+    try:
+        idx = []
+        sk = os.path.join(BASE, "skills")
+        for d in sorted(os.listdir(sk)):
+            p = os.path.join(sk, d, "SKILL.md")
+            if os.path.isfile(p):
+                for line in open(p, encoding="utf-8", errors="replace"):
+                    if line.startswith("description:"):
+                        idx.append("- " + d + ": " + line.split(":", 1)[1].strip()[:100])
+                        break
+        skills_ctx = ("SKILLS LIBRARY (inherited procedures — sandbox-surgery discipline applies: "
+                      "smallest safe diff, preserve ALL public names, patch never rewrite):\n"
+                      + "\n".join(idx[:40]) + "\n\n")
+    except Exception:
+        pass
     payload = (
+        skills_ctx +
         f"MUTATION PROPOSAL {pid}\n"
         f"target file: {target}\nmutation_type: {mtype}\nrisk_score: {risk}\n"
         f"description: {desc}\nrationale: {rationale}\n\n"
