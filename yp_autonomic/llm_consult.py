@@ -41,6 +41,8 @@ MODELS = {
 MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "ping": 8}
 MAX_PAYLOAD_CHARS = 50_000  # cost guard: sandbox takes full files; big targets stay human
 MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "2000000"))
+# 2026-12-01 user word: the brain is THE drive — daily budget 1M tokens, halt loudly at the ceiling
+DAILY_TOKEN_CAP = int(os.environ.get("LLM_DAILY_TOKEN_CAP", "1000000"))
 
 # Single auditable privacy choke point. Refuse, never silently redact.
 FORBIDDEN_MARKERS = (
@@ -102,10 +104,31 @@ def _month_tokens() -> int:
     return total
 
 
+def _day_tokens() -> int:
+    today = time.strftime("%Y-%m-%d")
+    total = 0
+    if not TOKEN_LOG.exists():
+        return 0
+    for line in TOKEN_LOG.read_text().splitlines():
+        try:
+            rec = json.loads(line)
+            if rec.get("ts", "").startswith(today):
+                total += int(rec.get("total_tokens", 0))
+        except Exception:
+            continue
+    return total
+
+
 def consult(prompt_class: str, payload: str) -> str:
     if prompt_class not in MODELS:
         raise ValueError(f"unknown prompt_class {prompt_class!r}; allowed: {sorted(MODELS)}")
     payload = _privacy_gate(payload)
+    day_used = _day_tokens()
+    if day_used >= DAILY_TOKEN_CAP:
+        raise SystemExit(
+            f"LLM DAILY TOKEN CEILING REACHED ({day_used}/{DAILY_TOKEN_CAP}) — brain halted loudly until tomorrow. "
+            "Raise LLM_DAILY_TOKEN_CAP only on the user\'s word."
+        )
     used = _month_tokens()
     if used >= MONTHLY_TOKEN_CAP:
         raise SystemExit(
