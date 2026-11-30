@@ -43,6 +43,42 @@ def _rust_id(pid: str) -> int:
     return int(hashlib.sha256(pid.encode()).hexdigest()[:16], 16)
 
 
+# ── 2026-11-30 restored (from yp_bridge.py.bak.aug17): tabulated ITQ light encoder ──
+_TABULATED_TABLE = None
+_TABULATED_TOKENIZER = None
+
+def _init_tabulated():
+    global _TABULATED_TABLE
+    if _TABULATED_TABLE is not None:
+        return
+    table_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "itq_token_table_30k_512_f32.bin")
+    meta_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "itq_token_table_meta.npz")
+    if not (os.path.exists(table_path) and os.path.exists(meta_path)):
+        raise RuntimeError("tabulated ITQ table/meta missing")
+    meta = np.load(meta_path)
+    dim = int(meta["dim"])
+    _TABULATED_TABLE = np.fromfile(table_path, dtype=np.float32).reshape(-1, dim)
+
+def _get_tabulated_tokenizer():
+    global _TABULATED_TOKENIZER
+    if _TABULATED_TOKENIZER is None:
+        from transformers import AutoTokenizer
+        _TABULATED_TOKENIZER = AutoTokenizer.from_pretrained(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "all-MiniLM-L6-v2"),
+            local_files_only=True)
+    return _TABULATED_TOKENIZER
+
+def encode_tabulated(text, add_special_tokens=True):
+    """Tabulated ITQ — bit-for-bit with MiniLM+ITQ, no torch (the light path)."""
+    _init_tabulated()
+    tok = _get_tabulated_tokenizer()
+    ids = [i for i in tok.encode(text, add_special_tokens=add_special_tokens) if i < len(_TABULATED_TABLE)]
+    if not ids:
+        return bytes(64)
+    x = _TABULATED_TABLE[np.asarray(ids, dtype=np.int64)].sum(axis=0)
+    return np.packbits((x > 0).astype(np.uint8)).tobytes()
+
+
 class MiniLMITQHasher:
     """Lazy MiniLM-L6 text encoder + 512-bit ITQ projection.
 
@@ -840,6 +876,10 @@ class YPEngine:
 
     def _encode_query(self, query: str) -> bytes:
         """MiniLM → ITQ 512-bit hash. Fallback to SHA-256 stub if encoder missing."""
+        try:
+            return encode_tabulated(query)  # 2026-11-30: light path first (no torch)
+        except Exception as e:
+            self._log_error("encode_tabulated", e)
         hasher = getattr(self, "_hasher", None)
         if hasher is not None:
             try:
