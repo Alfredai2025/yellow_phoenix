@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""llm_consult — the organism's API brain (connection-map nerve #16).
+
+User-approved 2026-11-30 (Option A: DeepSeek via SiliconFlow; privacy scope confirmed
+as proposed in /root/yp_kimi/reports/20261130_151200_brain_option_A_handoff.txt).
+
+ONE gate for every LLM call the organism makes:
+
+    from yp_autonomic.llm_consult import consult
+    text = consult("mutation_design", payload_text)
+
+- prompt_class: "mutation_design" (strong model) | "gap_analysis" (cheap model) | "ping"
+- PRIVACY: the redaction gate (_privacy_gate) is the single auditable choke point.
+  Allowed to leave the box: autopoiesis Python source, proposal text, telemetry summaries.
+  NEVER: crown/YPC Rust engine internals, ledger/measurement content, secrets, personal data.
+  The gate REFUSES loudly on violation — it does not silently redact.
+- Key: /root/.alfred_secrets/siliconflow in KEY=value format (judge_qwen3_gt.py convention).
+- Cost discipline: every call appends to logs/llm_consult_tokens.jsonl; a monthly token
+  ceiling (LLM_MONTHLY_TOKEN_CAP, default 2,000,000) stops the brain LOUDLY when reached.
+- Retries x3 with backoff; timeout; failures raise — silent completion is forbidden (P27).
+- PROPOSE-ONLY: this module never writes to the project tree. Callers decide what happens
+  to the returned text; the sandbox / Court / human gates are unchanged.
+"""
+import json
+import os
+import time
+import urllib.request
+import urllib.error
+from pathlib import Path
+
+BASE_DIR = Path(os.environ.get("YP_BASE_DIR", "/root/yellow_phoenix"))
+KEY_FILE = Path("/root/.alfred_secrets/siliconflow")
+TOKEN_LOG = BASE_DIR / "logs" / "llm_consult_tokens.jsonl"
+API_URL = "https://api.siliconflow.com/v1/chat/completions"
+
+MODELS = {
+    "mutation_design": "deepseek-ai/DeepSeek-V4-Pro",
+    "gap_analysis": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "ping": "deepseek-ai/DeepSeek-V4.1-Flash",
+}
+MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "ping": 8}
+MAX_PAYLOAD_CHARS = 50_000  # cost guard: sandbox takes full files; big targets stay human
+MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "2000000"))
+
+# Single auditable privacy choke point. Refuse, never silently redact.
+FORBIDDEN_MARKERS = (
+    "alfred_secrets", "sk-", "/root/crown", "crown.rs", "ypc_v1", "ypc_mt",
+    "MEASUREMENT_LEDGER", "payload_glove", "gt100_glove", "proof_of_life_chain",
+)
+
+SYSTEM_PROMPTS = {
+    "mutation_design": (
+        "You are the mutation designer for the Yellow Phoenix autopoiesis organism "
+        "(Python self-tending system). Given a mutation proposal and the current source "
+        "of the target file, output the COMPLETE new content of that one file — no "
+        "markdown fences, no commentary. CRITICAL: preserve the entire existing file — "
+        "every class, function, constant, and import that exists today MUST still exist "
+        "in your output with the same names (other modules import them). Change ONLY "
+        "the lines the proposal requires; never rewrite from scratch. Keep the change "
+        "minimal, stdlib-only, and consistent with the file's existing style. If the "
+        "proposal cannot be realized safely in one file, output exactly: "
+        "CANNOT_REALIZE: <one-line reason>."
+    ),
+    "gap_analysis": (
+        "You are the gap analyst for the Yellow Phoenix autopoiesis organism. Given "
+        "learning goals distilled from the system's own low-confidence diary entries, "
+        "rank them by leverage and specify the first concrete step for each of the top "
+        "three. Be terse and concrete. This output is advisory only; a human gate decides."
+    ),
+    "ping": "You are a connectivity check. Answer with exactly what is asked.",
+}
+
+
+def _load_key() -> str:
+    if not KEY_FILE.exists():
+        raise RuntimeError(f"LLM key file missing: {KEY_FILE} — brain offline, loudly.")
+    return KEY_FILE.read_text().split("=", 1)[1].split()[0]
+
+
+def _privacy_gate(payload: str) -> str:
+    if len(payload) > MAX_PAYLOAD_CHARS:
+        raise ValueError(f"privacy/cost gate: payload {len(payload)} chars > {MAX_PAYLOAD_CHARS} cap")
+    low = payload.lower()
+    for marker in FORBIDDEN_MARKERS:
+        if marker.lower() in low:
+            raise ValueError(f"privacy gate REFUSED payload containing forbidden marker: {marker!r}")
+    return payload
+
+
+def _month_tokens() -> int:
+    if not TOKEN_LOG.exists():
+        return 0
+    month = time.strftime("%Y-%m")
+    total = 0
+    for line in TOKEN_LOG.read_text().splitlines():
+        try:
+            rec = json.loads(line)
+            if rec.get("ts", "").startswith(month):
+                total += int(rec.get("total_tokens", 0))
+        except Exception:
+            continue
+    return total
+
+
+def consult(prompt_class: str, payload: str) -> str:
+    if prompt_class not in MODELS:
+        raise ValueError(f"unknown prompt_class {prompt_class!r}; allowed: {sorted(MODELS)}")
+    payload = _privacy_gate(payload)
+    used = _month_tokens()
+    if used >= MONTHLY_TOKEN_CAP:
+        raise SystemExit(
+            f"LLM MONTHLY TOKEN CEILING REACHED ({used}/{MONTHLY_TOKEN_CAP}) — brain halted loudly. "
+            "Raise LLM_MONTHLY_TOKEN_CAP only on the user's word."
+        )
+    body = json.dumps({
+        "model": MODELS[prompt_class],
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPTS[prompt_class]},
+            {"role": "user", "content": payload},
+        ],
+        "max_tokens": MAX_TOKENS[prompt_class],
+        "temperature": 0.2,
+    }).encode()
+    last_err = None
+    for attempt in (1, 2, 3):
+        try:
+            req = urllib.request.Request(
+                API_URL, data=body,
+                headers={"Content-Type": "application/json",
+                         "Authorization": "Bearer " + _load_key()})
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                data = json.loads(resp.read())
+            usage = data.get("usage", {})
+            rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "class": prompt_class,
+                   "model": MODELS[prompt_class],
+                   "prompt_tokens": usage.get("prompt_tokens", 0),
+                   "completion_tokens": usage.get("completion_tokens", 0),
+                   "total_tokens": usage.get("total_tokens", 0)}
+            TOKEN_LOG.parent.mkdir(parents=True, exist_ok=True)
+            with TOKEN_LOG.open("a") as f:
+                f.write(json.dumps(rec) + "\n")
+            return data["choices"][0]["message"]["content"]
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError, json.JSONDecodeError) as e:
+            last_err = e
+            if attempt < 3:
+                time.sleep(20 * attempt)
+    raise RuntimeError(f"llm_consult {prompt_class} failed after 3 attempts: {last_err}")

@@ -38,8 +38,8 @@ def search():
 
     t0 = time.time()
     try:
-        res = engine.search_with_sah(query, k=top_k, use_cascade=True, use_ghosts=False)
-        results = res.get('results', [])
+        results = engine.search(query, top_k=top_k)  # 2026-11-30: current YPEngine interface
+        res = {'results': results, 'source': 'hnsw'}
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -51,7 +51,9 @@ def search():
     # Format results for JSON
     formatted = []
     for r in results:
-        if isinstance(r, tuple) and len(r) == 2:
+        if isinstance(r, dict):
+            formatted.append({'score': float(r.get('score', 0.0) or 0.0), 'id': r.get('id', r.get('pid')), 'title': str(r.get('title', r))[:120]})
+        elif isinstance(r, tuple) and len(r) == 2:
             score, payload = r
             if isinstance(payload, tuple) and len(payload) == 2:
                 pid, title = payload
