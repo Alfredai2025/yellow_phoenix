@@ -37,15 +37,16 @@ from yp_autonomic.sensors.wiring_health import WiringHealthSensor
 from yp_autonomic.sensors.module_discovery import ModuleDiscoverySensor
 from yp_autonomic.sensors.query_load import QueryLoadSensor
 # hands (5 of 7 tonight)
-from yp_autonomic.actuators import NotifyActuator, DatabaseActuator, ExperimentActuator
+from yp_autonomic.actuators import NotifyActuator, DatabaseActuator, ExperimentActuator, ProcessActuator
 from yp_autonomic.actuators.auto_rewire import AutoRewireActuator
+from yp_autonomic.actuators.rebuild_hnsw import RebuildHNSWActuator
 from yp_autonomic.actuators.throttle import ThrottleActuator
 
 
 def main() -> int:
     log.info("=" * 60)
     log.info("YP AUTOPOIESIS — FULL BODY AWAKENING (13 senses, 5/7 hands)")
-    log.info("tied tonight: process, rebuild_hnsw (untie after E2 control)")
+    log.info("ALL 7 HANDS FREE (untied after E2 control, 2026-11-30 night)")
     log.info("=" * 60)
     sensors = [
         SystemHygieneSensor(), DatabaseHealthSensor(), ServiceHealthSensor(),
@@ -59,6 +60,8 @@ def main() -> int:
         "experiment": ExperimentActuator(),
         "auto_rewire": AutoRewireActuator(),
         "throttle": ThrottleActuator(),
+        "process": ProcessActuator(),
+        "rebuild_hnsw": RebuildHNSWActuator(),
     }
     agent = AutonomicAgent(sensors=sensors, actuators=actuators)
 
