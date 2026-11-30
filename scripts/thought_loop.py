@@ -307,6 +307,7 @@ def one_cycle(st):
         adds = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
         dels = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
         say(f"=== PROMOTED {pid} (+{adds}/-{dels} in {target}) court=PASS ===")
+        _draft_skill(pid, target, desc)
         inbox("MEDIUM", f"PROMOTED {pid}: {desc} (+{adds}/-{dels} {target}); git tag pre-sandbox-thought-{pid}-*")
     else:
         _record_fail(st, target)
