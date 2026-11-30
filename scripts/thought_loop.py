@@ -128,7 +128,7 @@ def generate_idea(st):
     target = m["TARGET"].lstrip("/")
     path = os.path.join(BASE, target)
     if (not target.endswith(".py") or not os.path.exists(path) or os.path.getsize(path) > 50_000
-            or ".." in target or not (target.startswith("yp_autonomic/") or target.startswith("scripts/"))
+            or ".." in target or not (target.startswith("yp_autonomic/") or target.startswith("scripts/") or target.startswith("command/"))  # 2026-11-30: the portal is a legal brain target (self-improving face)
             or _benched(st, target)):
         say(f"brain idea rejected by target gate: {target!r}")
         return None
