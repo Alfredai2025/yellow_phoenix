@@ -43,6 +43,12 @@ Legend: ✅ connected · 🔌 unconnected (buildable) · 💤 dormant on BOTH (s
 | 29 | Ops: command center | yp-command.service → /root/yellow_command/server.py | the live dashboard (:8377) + self-discovery + self-policing | localhost:8377 | n/a | ✅ LIVE | done — self-evolving (layer 1+2) |
 | 30 | Ops: the organism service | yp-autopoiesis.service → autopoiesis_full_server.py | the full-body continuous run | the organism | n/a | ✅ LIVE (caged 2core/12G) | done |
 
+| 31 | Golden Hash constitutional pulse | yp-clockwork.timer (hourly :15) → clockwork_live.py | gears advance, G9 drill, sovereign witnesses | libpams FFI | ✅ Mac-era | ✅ LIVE 2026-11-30 (first pulse passed: self-production + self-referentiality) | done; executive arm (engine policy) connects with soak (R2) |
+| 32 | Nightly self-tuner | yp-tuner.timer (03:30) → nightly_tuner.py | latency tuning + code audit + knowledge digest (proposes only) | reports | ✅ fleet-era | ✅ ARMED 2026-11-30 | done |
+| 33 | Setpoint governor | yp-governor.timer (Mon 03:00) → vines_governor.py --setpoint 75 | weekly profile escalation below setpoint | vines profiles | ✅ fleet-era | ✅ ARMED (first run Mon 12-07) | done |
+| 34 | Daily self-quiz | yp-selfq.timer (04:00) → self_question.py | 500 self-queries → inner diary → curiosity fuel | engine + diary | ✅ fleet-era | ✅ ARMED | done |
+| 35 | SafetyAutoCalibrator | adopted into the full-body harness (own process watch) | CPU window + drift calibration alerts | self pid | 💤 born orphan | ✅ ADOPTED 2026-11-30 | done |
+
 ## Reading
 - The organism's first-breath alarms (api_unresponsive, arxiv_db_missing, hnsw_stale) map to
   rows 1, 2, 4 — its shopping list is exactly rows 1→2→4 in priority order.
