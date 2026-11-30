@@ -623,6 +623,11 @@ class YPEngine:
         if os.path.exists(v4_path):
             self.load_hnsw(v4_path)
 
+    def _log_error(self, where: str, e: Exception) -> None:
+        """2026-11-30: restored — lost in spectral rewiring; masked real errors (crashed the portal)."""
+        import sys as _sys
+        print(f"[YPEngine:{where}] {type(e).__name__}: {e}", file=_sys.stderr)
+
     def _init_hasher(self):
         """Try to wire a real MiniLM+ITQ hasher; keep fallback on failure."""
         try:
