@@ -31,7 +31,7 @@ tabulated encoder) · yp-command.service (:8377) · gatus · ypnotify · **thoug
 (PID detached, PPID 1 — the brain; NOT under systemd/gatus — see flag)** · g2_probe_e2 (control).
 
 ## ⚠ FLAGS
-- thought_loop.py runs unsupervised (no systemd restart, no gatus heartbeat, no cage).
+- thought_loop.py: WRAPPED 2026-11-30 (yp-brain.service, caged 1core/2G, gatus-watched). The /root/crown reference is a PRIVACY FIREWALL marker (FORBIDDEN_MARKERS), not a dead path — inventory misread corrected.
   Its llm_consult.py references /root/crown — path does not exist (dead config).
   Wrapping = user+server-Kimi lane.
 - audit/proof_of_life_chain.txt is a 1.9KB FRAGMENT, not the real chain (real chain: logs/proof/,
