@@ -92,7 +92,7 @@ class SelfModificationSandbox:
 
     def _copy_project(self, dest: str):
         # Copy core package trees
-        for d in ["yp_autonomic", "src", "scripts"]:
+        for d in ["yp_autonomic", "src", "scripts", "command"]:  # 2026-11-30: dashboard joins sandbox scope (self-improving portal)
             src = os.path.join(self.project_root, d)
             if os.path.exists(src) and os.path.isdir(src):
                 dst = os.path.join(dest, d)
