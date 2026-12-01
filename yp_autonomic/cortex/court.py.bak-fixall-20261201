@@ -1,0 +1,112 @@
+"""Brain Validation Layer — lightweight court before actuator execution."""
+
+import logging
+from dataclasses import dataclass
+from typing import Dict, Optional
+
+logger = logging.getLogger("yp.autonomic.court")
+
+
+@dataclass
+class Verdict:
+    passed: bool
+    reason: str
+    confidence: float
+
+
+class Court:
+    """Second-opinion validator for autonomic decisions.
+
+    Lightweight rule-based gate. No heavy inference.
+    """
+
+    def __init__(self, enterprise=None):
+        self.enterprise = enterprise
+        self.challenge_count = 0
+        self.block_count = 0
+
+    def validate(self, decision) -> Verdict:
+        """Validate a decision before actuator execution."""
+        action_type = getattr(decision, "action_type", "unknown")
+        target = getattr(decision, "target", "unknown")
+        context = getattr(decision, "context", {}) or {}
+
+        # Rule 1: Destructive actions need evidence
+        destructive = ("restart", "stop", "kill", "delete", "rollback", "patch")
+        if action_type in destructive:
+            evidence = (
+                context.get("rag_context", "")
+                or context.get("holographic_context", "")
+                or context.get("holographic_resonance", "")
+            )
+            if not evidence or len(str(evidence)) < 50:
+                self.block_count += 1
+                return Verdict(False, f"Destructive action '{action_type}' lacks evidence", 0.1)
+
+        # Rule 2: HIGH severity needs human approval
+        severity = context.get("severity", "LOW")
+        if severity == "HIGH" and getattr(decision, "approved_by", "") == "system":
+            self.challenge_count += 1
+            return Verdict(False, "HIGH severity requires human approval", 0.2)
+
+        # Rule 3: Auto-rewire needs sandbox success
+        if action_type in ("auto_rewire", "auto_remediate_patch"):
+            sandbox = context.get("sandbox_result", {})
+            if not sandbox.get("success"):
+                return Verdict(False, f"{action_type} blocked: sandbox failed", 0.1)
+
+        # Default pass
+        evidence = (
+            context.get("rag_context", "")
+            or context.get("holographic_context", "")
+            or context.get("holographic_resonance", "")
+        )
+        sensor = context.get("sensor", "unknown")
+
+        # Rule 1: No blind destructive actions without evidence
+        destructive = ("restart", "stop", "kill", "delete", "rollback", "patch")
+        if action_type in destructive and not evidence:
+            self.block_count += 1
+            logger.warning(f"Court BLOCKED: {action_type} on {target} — no evidence")
+            return Verdict(
+                False,
+                f"Destructive action '{action_type}' blocked without RAG evidence",
+                0.9,
+            )
+
+        # Rule 2: Restart requires CRITICAL severity
+        if action_type == "restart" and severity != "CRITICAL":
+            self.challenge_count += 1
+            logger.warning(f"Court CHALLENGED: restart with severity={severity}")
+            return Verdict(
+                False,
+                f"Restart blocked for non-critical severity ({severity})",
+                0.85,
+            )
+
+        # Rule 3: Sensor failure threshold (if enterprise linked)
+        if self.enterprise and hasattr(self.enterprise, "state"):
+            scores = self.enterprise.state.get("sensor_scores", {})
+            sensor_data = scores.get(sensor, {})
+            failures = sensor_data.get("failures", 0)
+            if failures >= 3:
+                self.challenge_count += 1
+                logger.warning(f"Court CHALLENGED: {sensor} has {failures} failures")
+                return Verdict(
+                    False,
+                    f"Sensor {sensor} has {failures} recent failures",
+                    0.8,
+                )
+
+        # Rule 4: Low confidence threshold
+        confidence = context.get("confidence", 1.0)
+        if confidence < 0.5:
+            self.challenge_count += 1
+            return Verdict(
+                False,
+                f"Decision confidence too low ({confidence:.2f})",
+                0.75,
+            )
+
+        # Default: validation passed
+        return Verdict(True, "Court validation passed", 0.95)

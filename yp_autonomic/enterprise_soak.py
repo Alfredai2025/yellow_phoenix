@@ -105,7 +105,7 @@ class EnterpriseSoakController:
 
     def _thermal_state(self) -> int:
         try:
-            out = subprocess.run(["pmset", "-g", "therm"], capture_output=True, text=True, timeout=2)
+            out = subprocess.run(["pmset", "-g", "therm"], capture_output=True, text=True, timeout=3)
             for line in out.stdout.splitlines():
                 if "Thermal state" in line:
                     return int(line.split(":")[-1].strip())

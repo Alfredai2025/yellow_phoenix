@@ -28,7 +28,7 @@ def current_profile():
 def ledger_tail(profile, n=4):
     if not os.path.exists("data/vines/health.jsonl"):
         return []
-    rows = [json.loads(l) for l in open("data/vines/health.jsonl")]
+    rows = [json.loads(l) for l in open("data/vines/health.jsonl") if l.strip()]  # 2026-12-01 fix-all: skip empty/partial lines
     return [r for r in rows if r["profile"] == profile][-n:]
 
 
@@ -40,10 +40,15 @@ def main():
     profile = current_profile()
     print(f"[governor] current profile: {profile}  setpoint: {args.setpoint}")
 
-    r = json.loads(subprocess.run(
+    _raw = subprocess.run(
         [sys.executable, "scripts/vines_selfexam.py", "--profile", profile,
          "--queries", str(args.queries)],
-        capture_output=True, text=True).stdout)
+        capture_output=True, text=True).stdout
+    if not _raw.strip():
+        # 2026-12-01 fix-all: empty selfexam output crashed the 03:00 run (JSONDecodeError)
+        print("[governor] HARD FAIL: selfexam returned empty output — skipping run loudly")
+        raise SystemExit(1)
+    r = json.loads(_raw)
     print(f"[governor] exam: hash {r['hash_r1']}%  vines {r['vines_r1']}%  cand {r['cand_recall']}%")
 
     decision = "hold"

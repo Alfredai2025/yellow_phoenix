@@ -41,6 +41,29 @@ class Court:
             )
             if not evidence or len(str(evidence)) < 50:
                 self.block_count += 1
+                # 2026-12-01 wolf-suppression (user word "fix all"): a sense that
+                # keeps proposing the same evidence-less destructive action gets
+                # suppressed loudly after 3 refusals in 7 days — stop re-litigating.
+                try:
+                    import os as _os, sqlite3 as _sq, time as _t
+                    _db = _os.path.abspath(_os.path.join(
+                        _os.path.dirname(__file__), "..", "..", "data", "yp_autonomic.db"))
+                    _con = _sq.connect("file:" + _db + "?mode=ro", uri=True)
+                    _since = _t.strftime("%Y-%m-%d %H:%M:%S", _t.gmtime(_t.time() - 7 * 86400))
+                    _n = _con.execute(
+                        "SELECT COUNT(*) FROM actions WHERE action_type=? AND target=? "
+                        "AND error LIKE '%lacks evidence%' AND timestamp >= ?",
+                        (action_type, target, _since)).fetchone()[0]
+                    _con.close()
+                    if _n >= 3:
+                        logger.warning(f"[COURT] wolf-suppressed: {action_type} on {target} "
+                                       f"({_n} evidence-less proposals this week)")
+                        return Verdict(False,
+                                       f"wolf-suppressed: {action_type} on {target} lacks evidence "
+                                       f"repeatedly ({_n}x this week) — sensor must attach evidence",
+                                       0.0)
+                except Exception:
+                    pass
                 return Verdict(False, f"Destructive action '{action_type}' lacks evidence", 0.1)
 
         # Rule 2: HIGH severity needs human approval
