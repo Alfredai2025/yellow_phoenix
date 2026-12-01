@@ -102,9 +102,14 @@ class AutonomicOrchestrator:
 
 
 def main():
+    import os as _os
+    _logdir = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "logs")
+    _os.makedirs(_logdir, exist_ok=True)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[logging.FileHandler(_os.path.join(_logdir, "autopoiesis_smoke.log")),
+                  logging.StreamHandler()],
     )
     parser = argparse.ArgumentParser(description="YP Autonomic Orchestrator")
     parser.add_argument("action", choices=["start", "stop", "status"])
@@ -127,6 +132,7 @@ def main():
         from yp_autonomic.sensors.wiring_health import WiringHealthSensor
         from yp_autonomic.sensors.module_discovery import ModuleDiscoverySensor
         from yp_autonomic.sensors.query_load import QueryLoadSensor
+        from yp_autonomic.sensors.metacognition import MetacognitionSensor  # 2026-12-01 (server-Kimi design)
         from yp_autonomic.actuators import ProcessActuator, DatabaseActuator, NotifyActuator, ExperimentActuator
         from yp_autonomic.actuators.auto_rewire import AutoRewireActuator
         from yp_autonomic.actuators.rebuild_hnsw import RebuildHNSWActuator
@@ -136,7 +142,7 @@ def main():
             SystemHygieneSensor(), DatabaseHealthSensor(), ServiceHealthSensor(), ResourcePressureSensor(),
             EncoderDriftSensor(), ImprovementSensor(), SafetyGuardianSensor(), PreventionSensor(),
             GeometricHealthSensor(), GrowthSensor(), WiringHealthSensor(), ModuleDiscoverySensor(),
-            QueryLoadSensor(),
+            QueryLoadSensor(), MetacognitionSensor(),
         ]
         actuators = {
             "process": ProcessActuator(),
@@ -148,6 +154,22 @@ def main():
             "throttle": ThrottleActuator(),
         }
         agent = AutonomicAgent(sensors=sensors, actuators=actuators)
+        # 2026-12-01 calibrator adoption (from the retired scaffold harness)
+        try:
+            import threading, time as _t
+            from yp_autonomic.calibrator import SafetyAutoCalibrator
+            _cal = SafetyAutoCalibrator(target_pid=os.getpid())
+            def _cal_loop():
+                while True:
+                    try:
+                        _cal.sample_cpu(); _cal._tick_drift()
+                    except Exception as _e:
+                        logger.warning(f"calibrator tick: {_e}")
+                    _t.sleep(30)
+            threading.Thread(target=_cal_loop, daemon=True).start()
+            logger.info(f"SafetyAutoCalibrator adopted (pid {os.getpid()})")
+        except Exception as _e:
+            logger.warning(f"calibrator adoption failed: {_e}")
         sys.exit(orch.start(agent))
     elif args.action == "stop":
         sys.exit(orch.stop())
