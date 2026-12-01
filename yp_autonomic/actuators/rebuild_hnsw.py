@@ -138,13 +138,14 @@ class RebuildHNSWActuator(Actuator):
         logger.info(f"Loaded {n:,} hashes from current source")
 
         logger.info("Building BinaryHNSW...")
-        hnsw = BinaryHNSW(RustBridge(), m=16, ef_construction=200, ef_search=128)
+        hnsw = BinaryHNSW(RustBridge())
+        hnsw.new()
 
         batch_size = 10000
         for i in range(0, len(pids), batch_size):
             batch_pids = pids[i:i + batch_size]
             batch_ids = np.array([_rust_id(p) for p in batch_pids], dtype=np.uint64)
-            hnsw.insert_batch(batch_ids, hashes[i:i + batch_size])
+            hnsw.insert_batch(batch_ids, hashes[i:i + batch_size].reshape(-1))
             if (i // batch_size) % 10 == 0:
                 logger.info(f"  Inserted {i:,} / {len(pids):,}")
 
@@ -156,7 +157,8 @@ class RebuildHNSWActuator(Actuator):
 
     def _verify(self, expected_count: int):
         """Verify saved HNSW can be loaded and node count matches DB."""
-        hnsw = BinaryHNSW(RustBridge(), m=16, ef_construction=200, ef_search=128)
+        hnsw = BinaryHNSW(RustBridge())
+        hnsw.new()
         if not hnsw.load(str(HNSW_PATH)):
             raise RuntimeError("HNSW load failed during verification")
 

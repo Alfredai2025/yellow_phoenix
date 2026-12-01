@@ -4,6 +4,8 @@ Detects stale processes, temp file bloat, and old log files.
 """
 import os
 import time
+import json
+import hashlib
 import logging
 import subprocess
 from pathlib import Path
@@ -14,6 +16,7 @@ from yp_autonomic.sensors import Sensor
 logger = logging.getLogger("yp.autonomic.sensors.system_hygiene")
 
 BASE_DIR = Path(os.getenv("YP_BASE_DIR", "/Users/mac/yellow_phoenix"))
+LEDGER_FILE = BASE_DIR / "data" / "system_hygiene_ledger.json"
 
 
 class SystemHygieneSensor(Sensor):
@@ -22,13 +25,79 @@ class SystemHygieneSensor(Sensor):
 
     def __init__(self):
         self._stale_threshold_seconds = 3600  # 1 hour
+        self._ledger_file = LEDGER_FILE
+        self._ledger = self._load_ledger()
+
+    def _load_ledger(self) -> Dict[str, Dict]:
+        """Load the persistent finding ledger from disk."""
+        if self._ledger_file.exists():
+            try:
+                with open(self._ledger_file, "r") as f:
+                    return json.load(f)
+            except Exception as e:
+                logger.warning("Failed to load hygiene ledger: %s", e)
+        return {}
+
+    def _save_ledger(self):
+        """Persist the current ledger to disk."""
+        try:
+            self._ledger_file.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._ledger_file, "w") as f:
+                json.dump(self._ledger, f, indent=2)
+        except Exception as e:
+            logger.error("Failed to save hygiene ledger: %s", e)
+
+    def _finding_hash(self, finding: Dict) -> str:
+        """Return a stable hash for a finding based on its identity fields."""
+        # Use the same signature as before: (type, target, severity)
+        sig = (finding.get("type"), finding.get("target"), finding.get("severity"))
+        return hashlib.sha256(json.dumps(sig, sort_keys=True).encode()).hexdigest()
 
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
         findings.extend(self._check_stale_processes())
         findings.extend(self._check_temp_files())
         findings.extend(self._check_old_logs())
-        return findings
+
+        new_findings = []
+        seen_hashes = set()
+
+        for f in findings:
+            h = self._finding_hash(f)
+            seen_hashes.add(h)
+
+            if h in self._ledger:
+                # Recurrence: increment suppressed counter and emit status "ok"
+                self._ledger[h]["suppressed"] += 1
+                suppressed = self._ledger[h]["suppressed"]
+                logger.info(
+                    "Suppressed duplicate hygiene finding %s (count: %d)",
+                    h,
+                    suppressed,
+                )
+                ok_finding = f.copy()
+                ok_finding["severity"] = "OK"
+                ok_finding["status"] = "ok"
+                ok_finding["suppressed_count"] = suppressed
+                ok_finding["message"] = f"[SUPPRESSED x{suppressed}] {f['message']}"
+                new_findings.append(ok_finding)
+            else:
+                # First occurrence: record and emit as-is
+                self._ledger[h] = {
+                    "suppressed": 0,
+                    "first_seen": time.time(),
+                    "signature": (f.get("type"), f.get("target"), f.get("severity")),
+                }
+                f["status"] = "new"
+                new_findings.append(f)
+
+        # Forget findings that disappeared so they can be re-emitted later
+        for h in list(self._ledger.keys()):
+            if h not in seen_hashes:
+                del self._ledger[h]
+
+        self._save_ledger()
+        return new_findings
 
     def _check_stale_processes(self) -> List[Dict]:
         findings = []

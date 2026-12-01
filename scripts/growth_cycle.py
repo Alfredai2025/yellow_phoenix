@@ -266,6 +266,7 @@ def main() -> int:
                 winner_rec["promote_result"] = res
                 if res.get("success"):
                     banner(f"PROMOTED via sandbox — {change_id}")
+                    _integrate(change_id, idea)
                 else:
                     banner(f"PROMOTION REJECTED by sandbox — {res}")
         elif winner_rec:
@@ -276,6 +277,83 @@ def main() -> int:
         return 2
     banner(f"cycle done — results appended to {RESULTS_PATH}")
     return 0
+
+
+# --------- 2026-12-01 FULL AUTOPOIESIS (user word: "full germline autonomy")
+# No human pre-permission on self-modification, ever. The organism's own organs
+# guard the germline: sandbox gates BEFORE, this health reflex AFTER. The
+# operator receives pushes and may veto after the fact.
+import subprocess  # noqa: E402
+
+SMOKE_LOG = REPO_ROOT / "logs" / "autopoiesis_smoke.log"
+
+
+def _push(title, body):
+    try:
+        subprocess.run(["/root/yp_notify.sh", title, body],
+                       timeout=30, capture_output=True)
+    except Exception:
+        pass
+
+
+def _sh(cmd, timeout=60):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except Exception:
+        return None
+
+
+def _rebuild_in_flight(window_s=900):
+    """True if the HNSW rebuild logged insert progress recently (never restart
+    the organism out from under an index build)."""
+    try:
+        tail = SMOKE_LOG.read_bytes()[-65536:].decode("utf-8", "replace")
+        now = time.time()
+        for line in reversed(tail.splitlines()):
+            if "Inserted" in line and "/" in line:
+                try:
+                    ts = time.mktime(time.strptime(line[:19], "%Y-%m-%d %H:%M:%S"))
+                    return (now - ts) < window_s
+                except Exception:
+                    return True
+        return False
+    except Exception:
+        return True  # cannot tell -> defer, safe side
+
+
+def _integrate(change_id, idea):
+    """Post-promotion immune reflex: report, integrate when safe, health-check,
+    auto-rollback on degradation. Never asks permission."""
+    tag = ""
+    r = _sh(["git", "-C", str(REPO_ROOT), "tag", "-l", f"pre-sandbox-{change_id}-*"])
+    tags = (r.stdout or "").split() if r else []
+    if tags:
+        tag = tags[-1]
+    desc = str(idea.get("description", ""))[:80]
+    veto = ("Veto: git -C %s reset --hard %s + restart services" % (REPO_ROOT, tag)) if tag else ""
+    _push("🧬 Yellow evolved itself", f"{change_id}: {desc}. Tag: {tag or '?'}. {veto}")
+    if _rebuild_in_flight():
+        banner("integration DEFERRED — index rebuild in flight; change loads at next restart")
+        _push("🧬 integration deferred",
+              f"{change_id} promoted; organism restart held while the index rebuild runs. Loads at next restart.")
+        return
+    _sh(["systemctl", "restart", "yp-autopoiesis", "yp-brain"], timeout=300)
+    time.sleep(45)
+    ok = True
+    for unit in ("yp-autopoiesis", "yp-brain"):
+        rr = _sh(["systemctl", "is-active", unit], timeout=15)
+        if not rr or "active" not in (rr.stdout or ""):
+            ok = False
+    if ok:
+        banner(f"integration HEALTHY — {change_id} is live in the body")
+        _push("🧬 integration healthy", f"{change_id} is live. {veto}")
+    else:
+        banner(f"integration UNHEALTHY — AUTO-ROLLBACK {change_id}")
+        if tag:
+            _sh(["git", "-C", str(REPO_ROOT), "reset", "--hard", tag], timeout=60)
+        _sh(["systemctl", "restart", "yp-autopoiesis", "yp-brain"], timeout=300)
+        _push("🚨 auto-rollback",
+              f"{change_id} broke the body after promotion — reverted to {tag} and restarted. Investigate when convenient.")
 
 
 if __name__ == "__main__":

@@ -25,8 +25,10 @@ class EncoderDriftSensor(Sensor):
         self._history_path = BASE_DIR / "logs" / "benchmark_history.jsonl"
         self._r1_threshold = 0.85
         self._latency_threshold_ms = 15.0
+        self._null_score_emitted = False
 
     def sense(self) -> List[Dict[str, Any]]:
+        self._null_score_emitted = False
         findings = []
         findings.extend(self._check_latest_benchmark())
         findings.extend(self._check_drift_trend())
@@ -38,7 +40,21 @@ class EncoderDriftSensor(Sensor):
             return findings
         try:
             data = json.loads(self._bench_path.read_text())
-            r1 = data.get("r1", 0.0)
+            r1 = data.get("r1")
+            if r1 is None:
+                if not self._null_score_emitted:
+                    logger.warning("Benchmark score uncomputable: r1 is null in %s", self._bench_path)
+                    self._null_score_emitted = True
+                    findings.append({
+                        "severity": "INFO",
+                        "category": "encoder",
+                        "type": "unknown",
+                        "message": "Encoder drift score uncomputable (null r1 in benchmark)",
+                        "target": "itq_encoder",
+                        "auto_fixable": False,
+                    })
+                return findings
+
             latency_p50 = data.get("latency_p50_ms", 0.0)
             latency_p95 = data.get("latency_p95_ms", 0.0)
 

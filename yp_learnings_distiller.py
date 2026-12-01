@@ -34,7 +34,10 @@ def main():
                MAX(a.timestamp) AS last_attempt
         FROM actions a LEFT JOIN events e ON e.id = a.event_id
         WHERE a.action_type IS NOT NULL AND a.action_type != ''
-        GROUP BY e.sensor, e.category, a.action_type
+          -- 2026-12-01 fix-chart: gate vetoes ("lacks evidence", denied) are the
+          -- immune system WORKING, not action failures — exclude from stats
+          AND a.approved_by != 'denied'
+          AND (a.error IS NULL OR a.error NOT LIKE '%lacks evidence%')        GROUP BY e.sensor, e.category, a.action_type
         HAVING attempts >= 1
         """
     ).fetchall()

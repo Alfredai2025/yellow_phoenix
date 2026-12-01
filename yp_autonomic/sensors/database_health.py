@@ -25,6 +25,7 @@ class DatabaseHealthSensor(Sensor):
             BASE_DIR / "data" / "phoenix_arxiv_1m.db",
             BASE_DIR / "data" / "yp_autonomic.db",
         ]
+        self._unknown_logged = False
 
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
@@ -36,6 +37,18 @@ class DatabaseHealthSensor(Sensor):
             findings.extend(self._check_db_size(db_path))
             if db_path.name == "yp_autonomic.db":
                 findings.extend(self._check_schema(db_path))
+        if not findings:
+            if not self._unknown_logged:
+                logger.info("database_health: no findings generated, emitting unknown status (reason: no databases found or all checks skipped)")
+                self._unknown_logged = True
+            findings.append({
+                "severity": "INFO",
+                "category": "database",
+                "type": "health_unknown",
+                "message": "No database health findings generated; score uncomputable",
+                "target": "all",
+                "auto_fixable": False,
+            })
         return findings
 
     def _check_integrity(self, db_path: Path) -> List[Dict]:

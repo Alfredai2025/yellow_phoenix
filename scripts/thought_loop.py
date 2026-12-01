@@ -131,6 +131,24 @@ def generate_idea(st):
         payload = "GAP CONTEXT:\n" + "\n".join(ctx) + "\n\n" + payload
     except Exception:
         pass
+    # 2026-12-01 fresh fuel (user word "fix rut"): steer ideas toward the
+    # study frontier instead of re-humming the finished hygiene/ledger tune
+    try:
+        fuel = []
+        cg = os.path.join(BASE, "data", "curiosity_goals.jsonl")
+        if os.path.exists(cg):
+            for l in open(cg, encoding="utf-8", errors="replace").read().strip().splitlines()[-4:]:
+                try:
+                    g = json.loads(l)
+                    fuel.append("- " + str(g.get("description", g))[:110])
+                except Exception:
+                    pass
+        if fuel:
+            payload = ("FRESH FUEL (the organism's current study frontier - prefer an idea from THIS "
+                       "territory; hygiene/dedup/ledger bookkeeping ideas are DONE, never propose them "
+                       "again):\n" + "\n".join(fuel) + "\n\n") + payload
+    except Exception:
+        pass
     # 2026-12-01 scholar wire (R2.2, user word): ideas informed by the library
     try:
         import sqlite3 as _sq, re as _re

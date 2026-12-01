@@ -14,7 +14,9 @@ class ReleaseMemoryActuator(Actuator):
     def __init__(self):
         self.name = "release_memory"
 
-    def execute(self, context: Dict[str, Any]) -> Dict[str, Any]:
+    def execute(self, context: Dict[str, Any], *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        # 2026-12-01 fix-chart: dispatcher passes extra positional args; the
+        # narrow signature crashed every call since wave-1 (54/54 "failures").
         severity = context.get("severity", "MEDIUM")
         reason = context.get("reason", "memory_pressure")
         logger.warning(f"[RELEASE_MEMORY] Triggered: {reason} (severity={severity})")

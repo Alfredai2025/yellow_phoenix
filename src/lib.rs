@@ -525,3 +525,6 @@ pub mod ffi_soft;
 
 pub mod abstract_store;
 pub mod ffi_abstracts;
+
+pub mod glove4_kernel;
+pub mod glove2_kernel;

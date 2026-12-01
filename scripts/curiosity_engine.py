@@ -76,8 +76,12 @@ def analyze_diary(diary_path=DIARY):
                 except json.JSONDecodeError:
                     continue
 
+    # 2026-12-01 USER RULING: weakness is MEDIAN-RELATIVE (self-calibrating) —
+    # the fixed 0.5 floor never triggers on the compressed confidence band.
+    confs = sorted(e["confidence"] for e in entries if e.get("confidence") is not None)
+    threshold = confs[len(confs) // 2] if confs else WEAK_CONFIDENCE
     weak = [e for e in entries
-            if e.get("confidence") is not None and e["confidence"] < WEAK_CONFIDENCE]
+            if e.get("confidence") is not None and e["confidence"] < threshold]
     if not weak:
         return []
 
