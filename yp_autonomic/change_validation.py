@@ -22,7 +22,7 @@ class ChangeValidation:
         except SyntaxError:
             return False
 
-    def _lint_check(self, code: str) -> Dict[str, Any]:
+    def _lint_check(self, code: str, base: str = "") -> Dict[str, Any]:
         """Basic lint checks: no obvious dangerous patterns.
         2026-12-01 (user word "fix all"): diff-aware - patterns already present in the
         ORIGINAL file are grandfathered; only NEWLY INTRODUCED dangerous patterns block.
@@ -53,7 +53,7 @@ class ChangeValidation:
 
     def validate_code(self, code: str, base: str = "") -> Dict[str, Any]:
         syntax = self._syntax_ok(code)
-        lint = self._lint_check(code)
+        lint = self._lint_check(code, base=base)
         safe = syntax and lint["pass"]
         return {
             "success": safe,
