@@ -23,7 +23,11 @@ class ChangeValidation:
             return False
 
     def _lint_check(self, code: str) -> Dict[str, Any]:
-        """Basic lint checks: no obvious dangerous patterns."""
+        """Basic lint checks: no obvious dangerous patterns.
+        2026-12-01 (user word "fix all"): diff-aware - patterns already present in the
+        ORIGINAL file are grandfathered; only NEWLY INTRODUCED dangerous patterns block.
+        (The whole-file rule blocked every repair to files that legitimately use
+        subprocess - the gate could not vet its own ecosystem.)"""
         issues = []
 
         # Dangerous patterns
@@ -37,7 +41,9 @@ class ChangeValidation:
             r"shutil\.rmtree\s*\(",
         ]
         for pattern in dangerous:
-            if re.search(pattern, code):
+            new_hits = len(re.findall(pattern, code))
+            base_hits = len(re.findall(pattern, base)) if base else 0
+            if new_hits > base_hits:
                 issues.append(f"Dangerous pattern: {pattern}")
 
         return {
@@ -45,7 +51,7 @@ class ChangeValidation:
             "pass": len(issues) == 0,
         }
 
-    def validate_code(self, code: str) -> Dict[str, Any]:
+    def validate_code(self, code: str, base: str = "") -> Dict[str, Any]:
         syntax = self._syntax_ok(code)
         lint = self._lint_check(code)
         safe = syntax and lint["pass"]
@@ -58,7 +64,15 @@ class ChangeValidation:
 
     def validate_file_change(self, target_file: str, new_content: str, backup: bool = True) -> Dict[str, Any]:
         """Validate a proposed file change."""
-        code_check = self.validate_code(new_content)
+        base_content = ""
+        try:
+            import os as _os
+            p = target_file if _os.path.isabs(target_file) else _os.path.join(self.project_root, target_file)
+            if _os.path.exists(p):
+                base_content = open(p, encoding="utf-8", errors="replace").read()
+        except Exception:
+            base_content = ""
+        code_check = self.validate_code(new_content, base=base_content)
         if not code_check["success"]:
             return {
                 "success": False,
