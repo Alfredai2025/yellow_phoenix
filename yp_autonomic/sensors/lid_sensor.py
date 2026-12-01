@@ -19,6 +19,10 @@ class LidSensor:
         self._last_check = 0.0
 
     def sense(self) -> List[Dict]:
+        # 2026-12-01: headless servers have no clamshell - stay quiet (was 868 ioreg errors)
+        import sys as _sys
+        if _sys.platform != "darwin":
+            return []
         now = time.time()
         if now - self._last_check < self._check_interval:
             return []

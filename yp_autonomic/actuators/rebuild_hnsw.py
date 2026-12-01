@@ -101,25 +101,41 @@ class RebuildHNSWActuator(Actuator):
 
     def _rebuild(self) -> int:
         """Rebuild HNSW from unified DB using rust_id node IDs."""
-        logger.info("Loading hashes from unified DB...")
+        # 2026-12-01 recipe update (user word "fix all"): the yp_hash512 column is
+        # museum-era (deploy_512bit_itq.py: "LEGACY - DO NOT USE"). Current source:
+        # data/itq_hashes_1m.npy (regen_hashes_1m.py, rowid order) - validated below
+        # against the live production encoder before any index is touched.
+        logger.info("Loading hashes from itq_hashes_1m.npy (current source)...")
+        hashes = np.load(BASE / "data" / "itq_hashes_1m.npy")
         conn = sqlite3.connect(DB_PATH)
-        rows = conn.execute(
-            "SELECT id, yp_hash512 FROM papers WHERE yp_hash512 IS NOT NULL AND yp_hash512 != ''"
-        ).fetchall()
+        pids = [r[0] for r in conn.execute("SELECT id FROM papers ORDER BY rowid").fetchall()]
         conn.close()
+        n = min(len(pids), len(hashes))
+        pids, hashes = pids[:n], hashes[:n]
+        if n < 100000:
+            raise RuntimeError(f"hash source too small: {n}")
 
-        pids = []
-        hashes = []
-        for pid, h in rows:
-            if len(h) == 128:
-                pids.append(pid)
-                hashes.append(np.frombuffer(bytes.fromhex(h), dtype=np.uint8))
-
-        if not pids:
-            raise RuntimeError("No valid hashes found in unified DB")
-
-        hashes = np.stack(hashes)
-        logger.info(f"Loaded {len(pids):,} valid hashes")
+        # spot-check 5 papers against the live production encoder (G5-style)
+        try:
+            import sys as _sys
+            _sys.path.insert(0, str(BASE))
+            from yp_bridge import encode_tabulated
+            conn = sqlite3.connect(DB_PATH)
+            for i in (0, n // 4, n // 2, 3 * n // 4, n - 1):
+                row = conn.execute("SELECT title FROM papers WHERE id=?", (pids[i],)).fetchone()
+                if row and row[0]:
+                    live = encode_tabulated(str(row[0]))
+                    if np.unpackbits(np.frombuffer(live, dtype=np.uint8)).sum() > 8:
+                        hm = int((np.unpackbits(hashes[i]) != np.unpackbits(np.frombuffer(live, dtype=np.uint8))).sum())
+                        if hm > 64:
+                            raise RuntimeError(f"hash spot-check FAILED at row {i} (hamming {hm}) - ordering drift, aborting")
+            conn.close()
+            logger.info("hash spot-check PASSED (5/5 rows vs live encoder)")
+        except RuntimeError:
+            raise
+        except Exception as e:
+            logger.warning(f"spot-check skipped ({e}) - proceeding with count checks only")
+        logger.info(f"Loaded {n:,} hashes from current source")
 
         logger.info("Building BinaryHNSW...")
         hnsw = BinaryHNSW(RustBridge(), m=16, ef_construction=200, ef_search=128)

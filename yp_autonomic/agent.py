@@ -409,6 +409,22 @@ class AutonomicAgent:
                 decision.context["meta_review"] = review
 
         # ── SELF-MODIFICATION SANDBOX GATE ──
+        # 2026-12-01 learned avoidance (user word "fix all"): consult the librarian
+        # before spending a hand - patterns with >=20 tries and <10% success are skipped.
+        try:
+            with self.memory._get_conn() as _c:
+                _ev = _c.execute("SELECT sensor, category FROM events WHERE id=?",
+                                 (getattr(decision, "event_id", None),)).fetchone()
+            if _ev:
+                _lrn = self.memory.get_learning(_ev[0], _ev[1], action_type)
+                if _lrn and (_lrn.get("attempts") or 0) >= 20 and (_lrn.get("success_rate") or 0) < 0.1:
+                    logger.info(f"  \u292b learned avoidance: {action_type} on {_ev[0]} "
+                                f"(success {_lrn['success_rate']:.0%} over {_lrn['attempts']} tries)")
+                    self.memory.record_action(getattr(decision, "event_id", 0), action_type,
+                                              target, "learned_skip", True, "learned avoidance")
+                    return
+        except Exception:
+            pass
         if action_type in ("auto_rewire", "auto_remediate_patch"):
             sandbox_files = decision.context.get("sandbox_files") if isinstance(decision.context, dict) else None
             if isinstance(sandbox_files, list):
@@ -448,6 +464,9 @@ class AutonomicAgent:
             "restart_bridge": "process",
             "repair_schema": "database",
             "thermal_sleep": "thermal_sleep",
+            "release_memory": "release_memory",
+            "cool": "cool",
+            "clean_disk": "clean_disk",
             "thermal_wake": "thermal_sleep",
             "none": None,
         }

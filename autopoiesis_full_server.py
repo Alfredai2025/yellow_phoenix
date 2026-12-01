@@ -36,6 +36,7 @@ from yp_autonomic.sensors.growth import GrowthSensor
 from yp_autonomic.sensors.wiring_health import WiringHealthSensor
 from yp_autonomic.sensors.module_discovery import ModuleDiscoverySensor
 from yp_autonomic.sensors.query_load import QueryLoadSensor
+from yp_autonomic.sensors.metacognition import MetacognitionSensor
 # hands (5 of 7 tonight)
 from yp_autonomic.actuators import NotifyActuator, DatabaseActuator, ExperimentActuator, ProcessActuator
 from yp_autonomic.actuators.auto_rewire import AutoRewireActuator
@@ -53,6 +54,7 @@ def main() -> int:
         ResourcePressureSensor(), EncoderDriftSensor(), ImprovementSensor(),
         SafetyGuardianSensor(), PreventionSensor(), GeometricHealthSensor(),
         GrowthSensor(), WiringHealthSensor(), ModuleDiscoverySensor(), QueryLoadSensor(),
+        MetacognitionSensor(),
     ]
     actuators = {
         "notify": NotifyActuator(),

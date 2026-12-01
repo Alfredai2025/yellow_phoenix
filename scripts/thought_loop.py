@@ -116,6 +116,21 @@ def generate_idea(st):
         "(small, stdlib-only change). Answer in EXACTLY this format:\n"
         "TARGET: <relative path>\nDESCRIPTION: <one line>\nRATIONALE: <one line>"
     )
+    # 2026-12-01 rut-breaker: the idea prompt sees the map + recent rejections
+    try:
+        ctx = []
+        cm = os.path.join(BASE, "CONNECTION_MAP_20261130.md")
+        if os.path.exists(cm):
+            ctx.append("CONNECTION MAP (the organism's wiring, current):")
+            ctx.append(open(cm, encoding="utf-8", errors="replace").read()[:3000])
+        st_prev = load_state()
+        done_desc = st_prev.get("processed_desc", [])[-10:]
+        if done_desc:
+            ctx.append("ALREADY PROPOSED (do NOT repeat these, propose something DIFFERENT):")
+            ctx += ["- " + d[:100] for d in done_desc]
+        payload = "GAP CONTEXT:\n" + "\n".join(ctx) + "\n\n" + payload
+    except Exception:
+        pass
     out = consult("gap_analysis", payload)
     m = {}
     for line in out.splitlines():
