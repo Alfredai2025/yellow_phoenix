@@ -131,6 +131,23 @@ def generate_idea(st):
         payload = "GAP CONTEXT:\n" + "\n".join(ctx) + "\n\n" + payload
     except Exception:
         pass
+    # 2026-12-01 scholar wire (R2.2, user word): ideas informed by the library
+    try:
+        import sqlite3 as _sq, re as _re
+        words = [w for w in dict.fromkeys(_re.findall(r"[a-z]{6,}", payload.lower()))
+                 if w not in ("sensor", "status", "unknown", "category", "context", "connection")][:8]
+        if words:
+            kdb = _sq.connect("file:" + os.path.join(BASE, "data", "phoenix_knowledge.db") + "?mode=ro", uri=True)
+            q = ",".join("?" * len(words))
+            rows = kdb.execute(
+                "SELECT DISTINCT p.title FROM keyword_index k JOIN papers p ON p.arxiv_id = k.arxiv_id "
+                "WHERE k.word IN (" + q + ") LIMIT 12", words).fetchall()
+            kdb.close()
+            if rows:
+                payload = ("LIBRARY KNOWLEDGE (the organism's own knowledge base - let it inform a NON-obvious idea):\n"
+                           + "\n".join("- " + (r[0] or "")[:110] for r in rows) + "\n\n") + payload
+    except Exception:
+        pass
     out = consult("gap_analysis", payload)
     m = {}
     for line in out.splitlines():
@@ -323,6 +340,12 @@ def one_cycle(st):
         dels = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
         say(f"=== PROMOTED {pid} (+{adds}/-{dels} in {target}) court=PASS ===")
         _draft_skill(pid, target, desc)
+        try:
+            from yp_autonomic.experiment_runner import ExperimentRunner
+            ExperimentRunner().add_experiment("post_promotion_validation",
+                                              {"pid": pid, "target": target, "desc": desc[:120]})
+        except Exception as _e:
+            say(f"experiment queue failed (non-fatal): {_e}")
         inbox("MEDIUM", f"PROMOTED {pid}: {desc} (+{adds}/-{dels} {target}); git tag pre-sandbox-thought-{pid}-*")
     else:
         _record_fail(st, target)
