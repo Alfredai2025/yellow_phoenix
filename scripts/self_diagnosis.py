@@ -73,11 +73,29 @@ def main():
         for line in out.splitlines():
             parts = line.split()
             if parts and parts[0].startswith("yp-"):
+                unit = parts[0]
+                # v1.3 (teach-mode): attach WHY — the last error-ish journal line,
+                # so the brain can design a fix instead of guessing at a name.
+                why = ""
+                try:
+                    j = subprocess.run(
+                        ["journalctl", "-u", unit, "-n", "25", "--no-pager"],
+                        capture_output=True, text=True, timeout=10).stdout
+                    for jl in reversed(j.splitlines()):
+                        low = jl.lower()
+                        if any(k in low for k in ("error", "fail", "traceback",
+                                                  "exception", "not clean", "raise")):
+                            why = jl.split("]: ", 1)[-1][:130]
+                            break
+                except Exception:
+                    pass
                 problems.append({
                     "kind": "failed_organ",
-                    "what": f"{parts[0]} is in failed state",
+                    "what": f"{unit} is in failed state" + (f" — last error: {why}" if why else ""),
                     "count_7d": None,
-                    "hint": "read journalctl -u <unit> — fix the script or its exit-code semantics",
+                    "hint": "the error line says why; fix the script (scripts/ is yours) "
+                            "or its exit-code semantics (a partial success should not "
+                            "exit non-zero)",
                 })
     except Exception:
         pass
