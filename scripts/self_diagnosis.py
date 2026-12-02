@@ -82,6 +82,55 @@ def main():
     except Exception:
         pass
 
+    # 4) the ancestors (2026-12-02 merge, prior-art scan): mutator's chronic
+    #    sensor score (soak state) — a sensor living below -5 is a chronic wound
+    try:
+        soak = json.load(open(BASE / "data" / "enterprise_soak_state.json"))
+        for name, sc in (soak.get("sensor_scores") or {}).items():
+            try:
+                score = sc.get("score") if isinstance(sc, dict) else None
+                if score is not None and float(score) < -5:
+                    problems.append({
+                        "kind": "chronic_sensor_score",
+                        "what": f"sensor {name} lives at score {score} (chronic, mutator threshold -5)",
+                        "count_7d": None,
+                        "hint": "repair or retire this sense — it has been unwell across many cycles",
+                    })
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    # 5) governor alignment: per-action veto breakdown (same buckets the
+    #    governor vetoes on, so the diagnosis and the veto layer agree)
+    for action, n in q(
+            "SELECT action_type, COUNT(*) FROM actions WHERE timestamp >= ? "
+            "AND error LIKE '%Governor veto%' GROUP BY action_type "
+            "ORDER BY COUNT(*) DESC LIMIT 3", (since,)):
+        problems.append({
+            "kind": "governor_veto_pattern",
+            "what": f"{action}: governor issued {n} history-based vetoes in 7d",
+            "count_7d": n,
+            "hint": "the governor already knows this never works — stop proposing it at the source",
+        })
+
+    # 6) trend_monitor resurrection (orphan since 2026-08-11): its diagnose()
+    #    returns ranked remediations from trend slopes — wire it as a problem class
+    try:
+        import sys as _sys
+        _sys.path.insert(0, str(BASE))
+        from yp_autonomic.trend_monitor import TrendMonitor  # type: ignore
+        tm = TrendMonitor()
+        for item in (tm.diagnose() or [])[:3]:
+            problems.append({
+                "kind": "trend",
+                "what": str(item)[:120],
+                "count_7d": None,
+                "hint": "trend-derived (trend_monitor.diagnose, rescued from orphanage)",
+            })
+    except Exception:
+        pass  # orphan stays dormant until its data feeds exist — no harm
+
     problems.sort(key=lambda p: -(p["count_7d"] or 10 ** 6))
     doc = {"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "problems": problems}
