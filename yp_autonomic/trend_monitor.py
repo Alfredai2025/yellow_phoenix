@@ -187,7 +187,7 @@ class TrendMonitor:
         # the backfilled history carries them)
         if any("quiz_entries" in s for s in self.samples):
             _, quiz_dir = self.trend("quiz_rate", 6 * 3600)
-            recent_q = [s.get("quiz_rate", 0) for s in self.samples[-6:]]
+            recent_q = [s.get("quiz_rate", 0) for s in list(self.samples)[-6:]]
             if recent_q and sum(recent_q) / len(recent_q) < 5:
                 recs.append("Self-testing stalled (quiz rate near zero over recent rows) -> check selfq chain")
             _, load_dir = self.trend("load", 3 * 3600)

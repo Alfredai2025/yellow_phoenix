@@ -121,6 +121,7 @@ def main():
         _sys.path.insert(0, str(BASE))
         from yp_autonomic.trend_monitor import TrendMonitor  # type: ignore
         tm = TrendMonitor()
+        tm.backfill_from_history()  # 2026-12-02: feed it real history first
         for item in (tm.diagnose() or [])[:3]:
             if "nominal" in str(item).lower() or "no " in str(item).lower()[:4]:
                 continue  # all-clear is not a problem
