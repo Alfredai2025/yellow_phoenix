@@ -79,13 +79,25 @@ def main():
                 why = ""
                 try:
                     j = subprocess.run(
-                        ["journalctl", "-u", unit, "-n", "25", "--no-pager"],
+                        ["journalctl", "-u", unit, "-n", "40", "--no-pager"],
                         capture_output=True, text=True, timeout=10).stdout
-                    for jl in reversed(j.splitlines()):
-                        low = jl.lower()
-                        if any(k in low for k in ("error", "fail", "traceback",
-                                                  "exception", "not clean", "raise")):
-                            why = jl.split("]: ", 1)[-1][:130]
+                    boiler = ("failed to start", "failed with result", "main process exited",
+                              "consumed", "stopped", "deactivated", "start request repeated",
+                              "start-limit")
+                    lines = j.splitlines()
+                    # pass 1: the real python-level cause; pass 2: any non-boilerplate fail
+                    for keys in (("traceback", "error:", "raise", "exception",
+                                  "jsondecode", "runtimeerror", "not clean", "hard fail"),
+                                 ("error", "fail")):
+                        for jl in reversed(lines):
+                            low = jl.lower()
+                            msg = jl.split("]: ", 1)[-1]
+                            if any(bp in low for bp in boiler):
+                                continue
+                            if any(k in low for k in keys):
+                                why = msg[:130]
+                                break
+                        if why:
                             break
                 except Exception:
                     pass
