@@ -383,7 +383,9 @@ trait ResQ {
     fn peek_worst(&self) -> f64;
     fn push(&mut self, key: f64, id: u32);
     fn pop_worst(&mut self);
-    fn ids(&self) -> Vec<u32>;
+    /// OFFICIAL-PROTOCOL test (2026-12-02): pool entries with their walk
+    /// keys (heap-array order) — the k=100 answer is formed from these.
+    fn keyed(&self) -> Vec<(f64, u32)>;
 }
 
 struct StdCand(BinaryHeap<Reverse<(OrdF64, u32)>>);
@@ -455,8 +457,8 @@ impl ResQ for StdRes {
     fn pop_worst(&mut self) {
         self.0.pop();
     }
-    fn ids(&self) -> Vec<u32> {
-        self.0.iter().map(|&(_, id)| id).collect()
+    fn keyed(&self) -> Vec<(f64, u32)> {
+        self.0.iter().map(|&(OrdF64(k), id)| (k, id)).collect()
     }
 }
 struct H4Res(Heap4Max);
@@ -480,8 +482,8 @@ impl ResQ for H4Res {
     fn pop_worst(&mut self) {
         self.0.pop();
     }
-    fn ids(&self) -> Vec<u32> {
-        self.0.a.iter().map(|&(_, id)| id).collect()
+    fn keyed(&self) -> Vec<(f64, u32)> {
+        self.0.a.iter().map(|&(k, id)| (ordunmap(k), id)).collect()
     }
 }
 
@@ -635,8 +637,10 @@ fn greedy2_impl<const S: usize, const FUSED: bool, C: CandQ, R: ResQ>(
             }
         }
     }
-    let pool = res.ids();
-    WalkOut { pool, pops, evals }
+    let keyed = res.keyed();
+    let pool: Vec<u32> = keyed.iter().map(|&(_, id)| id).collect();
+    let pool_keys: Vec<f64> = keyed.iter().map(|&(k, _)| k).collect();
+    WalkOut { pool, pops, evals, pool_keys }
 }
 
 // ---------- NIGHT COUNCIL lever (e) (2026-12-02, pre-registered) ----------
@@ -1040,6 +1044,8 @@ fn greedy2c_impl<C: CandQ, R: ResQ>(
             }
         }
     }
-    let pool = res.ids();
-    WalkOut { pool, pops, evals }
+    let keyed = res.keyed();
+    let pool: Vec<u32> = keyed.iter().map(|&(_, id)| id).collect();
+    let pool_keys: Vec<f64> = keyed.iter().map(|&(k, _)| k).collect();
+    WalkOut { pool, pops, evals, pool_keys }
 }

@@ -334,6 +334,14 @@ def _integrate(change_id, idea):
     _push("🧬 Yellow evolved itself", f"{change_id}: {desc}. Tag: {tag or '?'}. {veto}")
     if _rebuild_in_flight():
         banner("integration DEFERRED — index rebuild in flight; change loads at next restart")
+        try:
+            # 2026-12-02: deferred integrations MUST be health-checked at the next
+            # boot — the bootguard reads this marker (hole found the hard way:
+            # a deferred bad promotion crash-looped the boot with no checker).
+            (REPO_ROOT / "data" / "pending_integration.json").write_text(
+                json.dumps({"change_id": change_id, "tag": tag, "ts": time.time()}))
+        except Exception:
+            pass
         _push("🧬 integration deferred",
               f"{change_id} promoted; organism restart held while the index rebuild runs. Loads at next restart.")
         return

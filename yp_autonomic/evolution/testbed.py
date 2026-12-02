@@ -85,11 +85,34 @@ class SandboxTestbed:
                         "execution_time_ms": 0.0, "memory_peak_mb": 0.0}
 
             dotted = rel_path[:-3].replace("/", ".") if rel_path.endswith(".py") else rel_path
-            probe = ("import sys; sys.path.insert(0, '.');"
-                     "import importlib, resource;"
-                     f"importlib.import_module({dotted!r});"
-                     "print('MEM_KB', resource.getrusage("
-                     "resource.RUSAGE_SELF).ru_maxrss)")
+            # 2026-12-02 instantiation gate (born from the first bad promotion):
+            # a variant can import cleanly yet be un-instantiable (e.g. it drops
+            # an abstract method) — that crash-loops the organism at boot.
+            # Import alone is not enough: instantiate every concrete no-arg
+            # class the module defines.
+            probe = (
+                "import sys; sys.path.insert(0, '.');"
+                "import importlib, inspect, resource;"
+                f"m = importlib.import_module({dotted!r});"
+                "fails = [];"
+                "\nfor _n, _c in inspect.getmembers(m, inspect.isclass):\n"
+                "    if _c.__module__ != m.__name__:\n"
+                "        continue\n"
+                "    if inspect.isabstract(_c):\n"
+                "        fails.append(_n + ': abstract, missing ' + ','.join(sorted(getattr(_c, '__abstractmethods__', []))))\n"
+                "        continue\n"
+                "    try:\n"
+                "        _sig = inspect.signature(_c)\n"
+                "        if any(p.default is p.empty and p.kind in (p.POSITIONAL_OR_KEYWORD, p.POSITIONAL_ONLY)"
+                " for p in _sig.parameters.values()):\n"
+                "            continue\n"
+                "        _c()\n"
+                "    except Exception as _e:\n"
+                "        fails.append(_n + ': ' + str(_e)[:120])\n"
+                "if fails:\n"
+                "    print('INSTANTIATE_FAIL ' + ' | '.join(fails)); sys.exit(3)\n"
+                "print('MEM_KB', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)")
+            
             rc, out, perr = self._spawn(
                 [sys.executable, "-c", probe], cwd=sdir, timeout=self.timeout_sec)
             elapsed_ms = (time.monotonic() - start) * 1000

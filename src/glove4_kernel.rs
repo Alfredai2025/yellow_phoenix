@@ -425,6 +425,10 @@ pub struct WalkOut {
     pub pool: Vec<u32>,
     pub pops: u64,
     pub evals: u64,
+    /// OFFICIAL-PROTOCOL test (2026-12-02): the walk key of each pool entry
+    /// (same order as `pool`) — needed to form the k=100 answer by key
+    /// without re-scoring. Additive; consumers of `pool` are unchanged.
+    pub pool_keys: Vec<f64>,
 }
 
 /// Greedy best-first walk — behavior-identical to the reference bench:
@@ -556,6 +560,7 @@ pub fn greedy(
             }
         }
     }
-    let pool = res.iter().map(|&(_, id)| id).collect();
-    WalkOut { pool, pops, evals }
+    let pool: Vec<u32> = res.iter().map(|&(_, id)| id).collect();
+    let pool_keys: Vec<f64> = res.iter().map(|&(OrdF64(k), _)| k).collect();
+    WalkOut { pool, pops, evals, pool_keys }
 }
