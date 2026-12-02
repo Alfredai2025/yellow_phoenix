@@ -71,7 +71,7 @@ def main():
                               "--no-pager", "yp-*"], capture_output=True, text=True,
                              timeout=10).stdout
         for line in out.splitlines():
-            parts = line.split()
+            parts = line.replace("●", " ").split()  # v1.4: systemctl's bullet ate parts[0]
             if parts and parts[0].startswith("yp-"):
                 unit = parts[0]
                 # v1.3 (teach-mode): attach WHY — the last error-ish journal line,
