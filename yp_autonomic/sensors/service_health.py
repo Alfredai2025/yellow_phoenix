@@ -56,10 +56,6 @@ class ServiceHealthSensor(Sensor):
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     if resp.status != 200:
                         if attempt < max_attempts:
-                            logger.warning(
-                                "Health probe attempt %d returned %d, retrying in %ds",
-                                attempt, resp.status, backoff
-                            )
                             time.sleep(backoff)
                             continue
                         # Final attempt failed with non-200
@@ -80,10 +76,6 @@ class ServiceHealthSensor(Sensor):
                     return findings
             except Exception as e:
                 if attempt < max_attempts:
-                    logger.warning(
-                        "Health probe attempt %d failed: %s, retrying in %ds",
-                        attempt, e, backoff
-                    )
                     time.sleep(backoff)
                     continue
                 # Final attempt failed with exception
