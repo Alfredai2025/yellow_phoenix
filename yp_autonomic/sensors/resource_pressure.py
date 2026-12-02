@@ -16,6 +16,7 @@ logger = logging.getLogger("yp.autonomic.sensors.resource_pressure")
 
 BASE_DIR = Path(os.getenv("YP_BASE_DIR", "/Users/mac/yellow_phoenix"))
 SIDECAR_DIR = BASE_DIR / "sidecars"
+ACCUMULATOR_SIDECAR = SIDECAR_DIR / "resource_pressure_accumulator.json"
 
 
 class ResourcePressureSensor(Sensor):
@@ -60,14 +61,43 @@ class ResourcePressureSensor(Sensor):
             return False
 
     def sense(self) -> List[Dict[str, Any]]:
-        findings = []
-        findings.extend(self._check_cpu())
-        findings.extend(self._check_memory())
-        findings.extend(self._check_disk())
-        findings.extend(self._check_process_rss())
+        # --- burst-vs-sustained accumulator gate ---
+        acc = 0.0
+        if ACCUMULATOR_SIDECAR.exists():
+            try:
+                data = json.loads(ACCUMULATOR_SIDECAR.read_text())
+                acc = float(data.get("accumulator", 0.0))
+            except Exception:
+                pass
 
-        # Sibling-consensus gate: only emit pressure findings when both
-        # service_health and database_health are also failing.
+        raw_findings = []
+        raw_findings.extend(self._check_cpu())
+        raw_findings.extend(self._check_memory())
+        raw_findings.extend(self._check_disk())
+        raw_findings.extend(self._check_process_rss())
+
+        reading = 1.0 if raw_findings else 0.0
+        new_acc = acc * 0.7 + reading
+        try:
+            ACCUMULATOR_SIDECAR.parent.mkdir(parents=True, exist_ok=True)
+            ACCUMULATOR_SIDECAR.write_text(json.dumps({"accumulator": new_acc}))
+        except Exception:
+            pass
+
+        if new_acc < 2.0:
+            logger.info(f"Pressure not sustained (accumulator={new_acc:.2f}), suppressing findings.")
+            return [{
+                "severity": "OK",
+                "category": "resource",
+                "type": "pressure_accumulator_ok",
+                "message": f"Pressure detected but not sustained (accumulator={new_acc:.2f})",
+                "target": "accumulator",
+                "auto_fixable": False,
+                "accumulator": round(new_acc, 2),
+            }]
+
+        # --- sustained breach: apply sibling-consensus gate ---
+        findings = raw_findings
         if findings:
             s1_failing = self._is_sibling_failing("service_health")
             s2_failing = self._is_sibling_failing("database_health")
