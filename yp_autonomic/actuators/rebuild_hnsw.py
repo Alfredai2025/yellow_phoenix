@@ -4,6 +4,8 @@ Auto-rebuilds the binary HNSW index when stale.
 Safety: memory guard, idle check, backup, verify, rollback.
 """
 import os
+import sys
+import json
 import time
 import shutil
 import logging
@@ -22,6 +24,10 @@ logger = logging.getLogger("yp.autonomic.actuators.rebuild_hnsw")
 BASE = Path(os.getenv("YP_BASE_DIR", str(Path.home() / "yellow_phoenix")))
 DB_PATH = BASE / "data" / "phoenix_arxiv_1m.db"
 HNSW_PATH = BASE / "data" / "binary_hnsw_arxiv1m_m16.bin"
+# 2026-12-01 containment plumbing
+PID_PATH = BASE / "data" / "rebuild_hnsw_worker.pid"
+RESULT_PATH = BASE / "data" / "rebuild_hnsw_result.json"
+WORKER_LOG = BASE / "logs" / "rebuild_worker.log"
 
 
 class RebuildHNSWActuator(Actuator):
@@ -31,7 +37,81 @@ class RebuildHNSWActuator(Actuator):
         action_type = context.get("action_type", "unknown")
         if action_type != "rebuild_hnsw":
             return {"success": False, "error": f"Unknown action: {action_type}"}
+        # 2026-12-01 CONTAINMENT (user word: the organism is a contained parallel
+        # mass — one slow hand must never hold the whole sense-decide-act loop).
+        # execute() only launches/monitors/collects a DETACHED worker; the heavy
+        # rebuild runs in its own process (P27: long jobs never inside the loop).
+        return self._dispatch()
 
+    def _dispatch(self) -> Dict[str, Any]:
+        # (a) finished worker left a result? -> report it to the loop (Court sees it)
+        if RESULT_PATH.exists():
+            try:
+                res = json.loads(RESULT_PATH.read_text())
+                RESULT_PATH.unlink()
+                PID_PATH.unlink(missing_ok=True)
+                if res.get("success"):
+                    logger.info(f"HNSW rebuilt: {res.get('nodes')} nodes (contained worker)")
+                    return {"success": True,
+                            "message": f"HNSW rebuilt: {res.get('nodes')} nodes",
+                            "nodes": res.get("nodes")}
+                logger.error(f"contained rebuild failed: {res.get('error')}")
+                return {"success": False, "error": str(res.get("error")), "escalate": "notify"}
+            except Exception as e:
+                logger.warning(f"rebuild result read failed ({e}) — will retry next cycle")
+                return {"success": True, "message": "rebuild result pending read", "in_flight": True}
+        # (b) worker alive? -> non-blocking progress report
+        pid = self._worker_pid()
+        if pid:
+            prog = self._last_progress()
+            logger.info(f"rebuild worker alive (pid {pid}) — {prog}")
+            return {"success": True, "message": f"rebuild in flight: {prog}", "in_flight": True}
+        # (c) stale pid, no result -> worker died silently; say so ONCE, loudly
+        if PID_PATH.exists():
+            PID_PATH.unlink(missing_ok=True)
+            logger.error("rebuild worker died without a result — see logs/rebuild_worker.log")
+            return {"success": False, "error": "rebuild worker died without result",
+                    "escalate": "notify"}
+        # (d) launch the worker, detached
+        try:
+            WORKER_LOG.parent.mkdir(parents=True, exist_ok=True)
+            logf = open(WORKER_LOG, "ab")
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "yp_autonomic.actuators.rebuild_hnsw", "--worker"],
+                cwd=str(BASE), stdout=logf, stderr=subprocess.STDOUT,
+                start_new_session=True,
+                env={**os.environ, "PYTHONPATH": str(BASE)},
+            )
+            PID_PATH.write_text(str(proc.pid))
+            logger.info(f"rebuild worker LAUNCHED detached (pid {proc.pid}) — loop stays awake")
+            return {"success": True, "message": f"rebuild worker launched (pid {proc.pid})",
+                    "launched": True}
+        except Exception as e:
+            logger.error(f"rebuild worker launch failed: {e}")
+            return {"success": False, "error": f"worker launch failed: {e}", "escalate": "notify"}
+
+    def _worker_pid(self):
+        try:
+            if not PID_PATH.exists():
+                return None
+            pid = int(PID_PATH.read_text().strip())
+            os.kill(pid, 0)
+            return pid
+        except Exception:
+            return None
+
+    def _last_progress(self) -> str:
+        try:
+            tail = WORKER_LOG.read_bytes()[-8192:].decode("utf-8", "replace")
+            for line in reversed(tail.splitlines()):
+                if "Inserted" in line or "spot-check" in line or "Building" in line:
+                    return line.strip()[-90:]
+            return "worker warming up"
+        except Exception:
+            return "progress unknown"
+
+    def _run_rebuild_once(self) -> Dict[str, Any]:
+        """The original in-process rebuild flow — now run ONLY by the detached worker."""
         # ── Safety 1: Memory guard ──
         try:
             import psutil
@@ -165,8 +245,37 @@ class RebuildHNSWActuator(Actuator):
         actual_count = len(hnsw)
         db_count = sqlite3.connect(DB_PATH).execute("SELECT COUNT(*) FROM papers").fetchone()[0]
 
-        if abs(actual_count - db_count) > 1000:
-            raise RuntimeError(f"HNSW node mismatch: {actual_count} vs DB {db_count}")
+        # 2026-12-02 fix-all: the DB is ALIVE (harvest/meals add papers daily —
+        # +1,980 during today's rebuild alone). Tolerance = 1% so growth passes
+        # but a real indexing gap (the 79,729-paper class, 6.3%) still fails loudly.
+        db_tol = max(2000, int(0.01 * db_count))
+        if abs(actual_count - db_count) > db_tol:
+            raise RuntimeError(f"HNSW node mismatch: {actual_count} vs DB {db_count} (tol {db_tol})")
 
         if abs(actual_count - expected_count) > 1000:
             raise RuntimeError(f"HNSW count mismatch: {actual_count} vs expected {expected_count}")
+
+
+def _worker_main():
+    """Detached rebuild worker: original logic, own process, result file out."""
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    wlog = logging.getLogger("yp.autonomic.actuators.rebuild_hnsw")
+    wlog.info("=== contained rebuild worker start ===")
+    act = RebuildHNSWActuator()
+    try:
+        res = act._run_rebuild_once()
+    except Exception as e:
+        res = {"success": False, "error": str(e)}
+    try:
+        RESULT_PATH.write_text(json.dumps(res))
+    except Exception as e:
+        wlog.error(f"could not write result file: {e}")
+    wlog.info(f"=== worker done: {res} ===")
+
+
+if __name__ == "__main__":
+    if "--worker" in sys.argv:
+        _worker_main()
+    else:
+        print("rebuild_hnsw actuator module — run with --worker (contained mode)")
