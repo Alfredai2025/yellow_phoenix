@@ -6,6 +6,7 @@ import os
 import time
 import logging
 import subprocess
+import json
 from pathlib import Path
 from typing import Dict, List, Any
 
@@ -14,6 +15,7 @@ from yp_autonomic.sensors import Sensor
 logger = logging.getLogger("yp.autonomic.sensors.resource_pressure")
 
 BASE_DIR = Path(os.getenv("YP_BASE_DIR", "/Users/mac/yellow_phoenix"))
+SIDECAR_DIR = BASE_DIR / "sidecars"
 
 
 class ResourcePressureSensor(Sensor):
@@ -41,13 +43,64 @@ class ResourcePressureSensor(Sensor):
         self._last_cpu_check = 0
         self._cpu_percent = 0.0
 
+    def _is_sibling_failing(self, sensor_name: str) -> bool:
+        """Check if a sibling sensor is currently reporting a failure."""
+        sidecar_path = SIDECAR_DIR / f"{sensor_name}.json"
+        if not sidecar_path.exists():
+            return False
+        try:
+            data = json.loads(sidecar_path.read_text())
+            # Support both a top-level list and a dict with a "findings" key.
+            findings = data if isinstance(data, list) else data.get("findings", [])
+            for f in findings:
+                if f.get("severity") in ("HIGH", "CRITICAL"):
+                    return True
+            return False
+        except Exception:
+            return False
+
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
         findings.extend(self._check_cpu())
         findings.extend(self._check_memory())
         findings.extend(self._check_disk())
         findings.extend(self._check_process_rss())
-        return findings
+
+        # Sibling-consensus gate: only emit pressure findings when both
+        # service_health and database_health are also failing.
+        if findings:
+            s1_failing = self._is_sibling_failing("service_health")
+            s2_failing = self._is_sibling_failing("database_health")
+            if s1_failing and s2_failing:
+                return findings
+            else:
+                logger.info(
+                    "Pressure detected but siblings not both failing: "
+                    f"service_health={'failing' if s1_failing else 'ok'}, "
+                    f"database_health={'failing' if s2_failing else 'ok'}. Suppressing alert."
+                )
+                return [{
+                    "severity": "OK",
+                    "category": "resource",
+                    "type": "pressure_consensus_ok",
+                    "message": (
+                        f"Pressure detected but consensus not met: "
+                        f"service_health={'failing' if s1_failing else 'ok'}, "
+                        f"database_health={'failing' if s2_failing else 'ok'}"
+                    ),
+                    "target": "consensus",
+                    "auto_fixable": False,
+                }]
+        else:
+            # No pressure thresholds exceeded – emit explicit ok.
+            return [{
+                "severity": "OK",
+                "category": "resource",
+                "type": "pressure_ok",
+                "message": "No resource pressure detected",
+                "target": "consensus",
+                "auto_fixable": False,
+            }]
 
     def _check_cpu(self) -> List[Dict]:
         findings = []
