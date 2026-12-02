@@ -13,7 +13,7 @@ class TrendMonitor:
         self.window_sec = window_sec
         self.samples: deque = deque()
         self.baseline = {}
-        self.baseline_path = baseline_path or "logs/soak/monitor_baseline.json"
+        self.baseline_path = baseline_path or "data/trend_baseline.json"  # 2026-12-02 upgrade
         self._load_baseline()
 
     def _load_baseline(self):
@@ -29,6 +29,72 @@ class TrendMonitor:
             Path(self.baseline_path).write_text(json.dumps(self.baseline, indent=2))
         except Exception:
             pass
+
+    def backfill_from_history(self, metrics_path: str = "/root/yp_state/metrics.jsonl",
+                              db_path: str = None, hours: float = 48.0) -> int:
+        """2026-12-02 upgrade: feed the organ from TODAY'S persistent history
+        (snapshot timer rows + actions ledger), with real timestamps — so
+        diagnose() sees the organism's actual week, not an empty soak window.
+        Returns number of samples ingested."""
+        import json as _j, os as _os, sqlite3 as _sq
+        cutoff = time.time() - hours * 3600
+        n = 0
+        rows = []
+        try:
+            for line in open(metrics_path, encoding="utf-8", errors="replace"):
+                try:
+                    r = _j.loads(line)
+                    ts = float(r.get("ts") or r.get("epoch") or 0)
+                    if ts >= cutoff:
+                        rows.append((ts, r))
+                except Exception:
+                    continue
+        except Exception:
+            return 0
+        # errors + vetoes per hour from the actions ledger (bucketed)
+        err_buckets, veto_buckets = {}, {}
+        try:
+            con = _sq.connect("file:" + (db_path or str(
+                _os.path.join(_os.path.dirname(metrics_path), "..", "..",
+                              "yellow_phoenix", "data", "yp_autonomic.db"))) + "?mode=ro", uri=True)
+        except Exception:
+            try:
+                con = _sq.connect("file:/root/yellow_phoenix/data/yp_autonomic.db?mode=ro", uri=True)
+            except Exception:
+                con = None
+        if con:
+            try:
+                for ts, _r in rows:
+                    h = time.strftime("%Y-%m-%d %H", time.gmtime(ts))
+                    if h not in err_buckets:
+                        since_h = time.strftime("%Y-%m-%d %H:00:00", time.gmtime(ts))
+                        until_h = time.strftime("%Y-%m-%d %H:59:59", time.gmtime(ts))
+                        err_buckets[h] = con.execute(
+                            "SELECT COUNT(*) FROM actions WHERE timestamp BETWEEN ? AND ? AND success=0",
+                            (since_h, until_h)).fetchone()[0]
+                        veto_buckets[h] = con.execute(
+                            "SELECT COUNT(*) FROM actions WHERE timestamp BETWEEN ? AND ? "
+                            "AND (error LIKE '%Governor veto%' OR error LIKE '%wolf-suppressed%')",
+                            (since_h, until_h)).fetchone()[0]
+                con.close()
+            except Exception:
+                pass
+        for ts, r in rows:
+            h = time.strftime("%Y-%m-%d %H", time.gmtime(ts))
+            snap = {
+                "_t": ts,
+                "load": float(r.get("load") or 0),
+                "mem_pct": float(r.get("mem") or r.get("mem_pct") or 0),
+                "quiz_entries": float(r.get("quiz_entries") or 0),
+                "drawer": float(r.get("drawer") or 0),
+                "causal_chains": float(r.get("causal_links") or 0),
+                "errors": float(err_buckets.get(h, 0)),
+                "vetoes": float(veto_buckets.get(h, 0)),
+            }
+            self.samples.append(snap)
+            n += 1
+        self.window_sec = max(self.window_sec, hours * 3600)
+        return n
 
     def ingest(self, snapshot: dict):
         """snapshot = {rag_ok, court_blocks, court_passes, causal_chains, errors, stability}"""
@@ -106,6 +172,25 @@ class TrendMonitor:
             cur_stab = latest.get("stability", 100)
             if cur_stab < base_stab - 15:
                 recs.append(f"Stability {cur_stab} vs baseline {base_stab} → regression detected")
+
+        # 2026-12-02 upgrade: modern checks on today's keys (only fire when
+        # the backfilled history carries them)
+        if any("quiz_entries" in s for s in self.samples):
+            _, quiz_dir = self.trend("quiz_entries", 6 * 3600)
+            if quiz_dir != "rising":
+                recs.append("Self-testing stalled (quiz rate flat/falling over 6h) -> check selfq chain")
+            _, load_dir = self.trend("load", 3 * 3600)
+            if load_dir == "rising":
+                recs.append("Load climbing over 3h -> identify the builder before it becomes pressure")
+            _, err_dir2 = self.trend("errors", 6 * 3600)
+            if err_dir2 == "rising":
+                recs.append("Failed-action rate rising over 6h -> a sensor or actuator is degrading; see self-diagnosis")
+            _, veto_dir = self.trend("vetoes", 6 * 3600)
+            if veto_dir == "rising":
+                recs.append("Immune refusals rising -> an upstream sensor is drifting toward wolf territory")
+            _, drawer_dir = self.trend("drawer", 12 * 3600)
+            if drawer_dir == "rising":
+                recs.append("Proposal drawer growing again -> dedup gate may have regressed")
 
         return recs if recs else ["All signals nominal"]
 
