@@ -131,6 +131,20 @@ def generate_idea(st):
         payload = "GAP CONTEXT:\n" + "\n".join(ctx) + "\n\n" + payload
     except Exception:
         pass
+    # 2026-12-02 SELF-DIAGNOSIS feed (user word: teach Yellow to fix its own
+    # problems) — its own ranked chronic wounds become the PRIORITY agenda.
+    try:
+        sd = json.load(open(os.path.join(BASE, "data", "self_diagnosis.json")))
+        probs = sd.get("problems", [])[:3]
+        if probs:
+            lines = ["YOUR OWN CHRONIC PROBLEMS (self-diagnosed from your action "
+                     "ledger — a fix for one of THESE outranks any other idea):"]
+            for p in probs:
+                lines.append(f"- [{p.get('kind')}] {str(p.get('what'))[:110]} "
+                             f"(x{p.get('count_7d')}) — hint: {str(p.get('hint'))[:90]}")
+            payload = "\n".join(lines) + "\n\n" + payload
+    except Exception:
+        pass
     # 2026-12-01 fresh fuel (user word "fix rut"): steer ideas toward the
     # study frontier instead of re-humming the finished hygiene/ledger tune
     try:
