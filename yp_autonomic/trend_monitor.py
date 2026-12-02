@@ -79,10 +79,20 @@ class TrendMonitor:
                 con.close()
             except Exception:
                 pass
+        prev = None
         for ts, r in rows:
             h = time.strftime("%Y-%m-%d %H", time.gmtime(ts))
+            # rate keys for cumulative counters (a raw counter always 'rises')
+            quiz_rate = drawer_delta = 0.0
+            if prev is not None:
+                dt_h = max((ts - prev[0]) / 3600.0, 0.01)
+                quiz_rate = max(0.0, (float(r.get("quiz_entries") or 0) - prev[1]) / dt_h)
+                drawer_delta = float(r.get("drawer") or 0) - prev[2]
+            prev = (ts, float(r.get("quiz_entries") or 0), float(r.get("drawer") or 0))
             snap = {
                 "_t": ts,
+                "quiz_rate": quiz_rate,
+                "drawer_delta": drawer_delta,
                 "load": float(r.get("load") or 0),
                 "mem_pct": float(r.get("mem") or r.get("mem_pct") or 0),
                 "quiz_entries": float(r.get("quiz_entries") or 0),
@@ -176,9 +186,10 @@ class TrendMonitor:
         # 2026-12-02 upgrade: modern checks on today's keys (only fire when
         # the backfilled history carries them)
         if any("quiz_entries" in s for s in self.samples):
-            _, quiz_dir = self.trend("quiz_entries", 6 * 3600)
-            if quiz_dir != "rising":
-                recs.append("Self-testing stalled (quiz rate flat/falling over 6h) -> check selfq chain")
+            _, quiz_dir = self.trend("quiz_rate", 6 * 3600)
+            recent_q = [s.get("quiz_rate", 0) for s in self.samples[-6:]]
+            if recent_q and sum(recent_q) / len(recent_q) < 5:
+                recs.append("Self-testing stalled (quiz rate near zero over recent rows) -> check selfq chain")
             _, load_dir = self.trend("load", 3 * 3600)
             if load_dir == "rising":
                 recs.append("Load climbing over 3h -> identify the builder before it becomes pressure")
@@ -188,7 +199,7 @@ class TrendMonitor:
             _, veto_dir = self.trend("vetoes", 6 * 3600)
             if veto_dir == "rising":
                 recs.append("Immune refusals rising -> an upstream sensor is drifting toward wolf territory")
-            _, drawer_dir = self.trend("drawer", 12 * 3600)
+            _, drawer_dir = self.trend("drawer_delta", 12 * 3600)
             if drawer_dir == "rising":
                 recs.append("Proposal drawer growing again -> dedup gate may have regressed")
 
