@@ -33,6 +33,7 @@ KNOWN = {
     "hash_quality_drop", "latency_regression", "embedding_shift",
     "cascade_miss_pattern", "threshold_drift",
     "unauthorized_patch", "self_mod_proposed", "dangerous_code", "syntax_error",
+    "hardware_change",
     "event_hard_cap", "db_size_critical", "restart_storm",
     "hnsw_internal_corruption", "spectral_drift", "mesh_empty", "mesh_degraded", "stale_snapshot",
 }
