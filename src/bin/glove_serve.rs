@@ -10,7 +10,7 @@
 use std::fs;
 use std::time::Instant;
 
-use pams::glove2_kernel::{build_lv2, greedy2, Kernel2, BYTES2};
+use pams::glove2_kernel::{build_lv2, greedy2, greedy2_h4, greedy2c, greedy2c_h4, Coloc2, Kernel2, BYTES2};
 use pams::glove4_kernel::{
     advise_huge, build_lv, greedy, load_graph, parse_meta, select_kern, set_hugepages, Kernel,
     Kern, Visited, BYTES, DQ,
@@ -53,6 +53,36 @@ fn main() {
     let hp = std::env::var("GLOVE_NO_HP").map(|v| v != "1").unwrap_or(true);
     let pf = std::env::var("GLOVE_NO_PF").map(|v| v != "1").unwrap_or(true);
     set_hugepages(hp);
+    // NIGHT COUNCIL ADD-1 (2026-12-02, pre-registered): 64B-padded code rows
+    // with dn2 fused at bytes 50..54 (two random fetches -> one cache line).
+    // Opt-in arm (default OFF = packed 50B champion, bit-identical); 2-bit arm
+    // only. Bit-exact by construction: same bytes, same FP order.
+    let row64 = std::env::var("GLOVE_ROW64").map(|v| v == "1").unwrap_or(false);
+    if row64 && arm != 2 {
+        eprintln!("[glove_serve] WARNING: GLOVE_ROW64 is a 2-bit arm; ignoring for arm {}", arm);
+    }
+    let row64 = row64 && arm == 2;
+    // NIGHT COUNCIL ADD-3 (2026-12-02, pre-registered): 4-ary heap pair
+    // (production MinHeap4/TopEf port) instead of std BinaryHeap x2.
+    // Opt-in arm (default OFF = champion verbatim); 2-bit arm only.
+    // Bit-exact by (key,id) total order — answer-fnv gated.
+    let heap4 = std::env::var("GLOVE_HEAP4").map(|v| v == "1").unwrap_or(false);
+    if heap4 && arm != 2 {
+        eprintln!("[glove_serve] WARNING: GLOVE_HEAP4 is a 2-bit arm; ignoring for arm {}", arm);
+    }
+    let heap4 = heap4 && arm == 2;
+    // NIGHT COUNCIL lever (e) (2026-12-02, pre-registered): per-edge target-
+    // code colocation (CLOC v1, built by coloc_build). Opt-in arm (default
+    // OFF = champion verbatim); 2-bit only; supersedes ROW64 (the global
+    // codes go cold — only the entry key reads them).
+    let coloc_path = std::env::var("GLOVE_COLOC").ok().filter(|_| arm == 2);
+    if std::env::var("GLOVE_COLOC").is_ok() && arm != 2 {
+        eprintln!("[glove_serve] WARNING: GLOVE_COLOC is a 2-bit arm; ignoring for arm {}", arm);
+    }
+    if coloc_path.is_some() && row64 {
+        eprintln!("[glove_serve] NOTE: GLOVE_COLOC supersedes GLOVE_ROW64 — row64 disarmed");
+    }
+    let row64 = row64 && coloc_path.is_none();
 
     let env_key = if arm == 2 { "GLOVE2_KERNEL" } else { "GLOVE4_KERNEL" };
     let kern = match std::env::var(env_key).as_deref() {
@@ -63,8 +93,8 @@ fn main() {
         Err(_) => select_kern(),
     };
     eprintln!(
-        "[glove_serve] arm={} ef={} nq={} passes={} margin={} kernel={} hp={} pf={} data={}",
-        arm, ef, nq_req, passes, margin, kern.name(), hp, pf, d
+        "[glove_serve] arm={} ef={} nq={} passes={} margin={} kernel={} hp={} pf={} row64={} heap4={} coloc={:?} data={}",
+        arm, ef, nq_req, passes, margin, kern.name(), hp, pf, row64, heap4, coloc_path, d
     );
 
     eprintln!("[glove_serve] loading graph...");
@@ -104,12 +134,55 @@ fn main() {
         })
         .collect();
 
+    // ADD-1: in-memory 64B-row expansion (YP_GF_FLAT-style; no disk artifact):
+    // bytes 0..50 = the verbatim packed code row, 50..54 = dn2 f32 LE, 54..64 pad.
+    let codes64: Option<Vec<u8>> = if row64 {
+        let mut v = vec![0u8; g.n * 64];
+        for i in 0..g.n {
+            v[i * 64..i * 64 + BYTES2].copy_from_slice(&codes[i * BYTES2..(i + 1) * BYTES2]);
+            v[i * 64 + BYTES2..i * 64 + BYTES2 + 4].copy_from_slice(&dn2[i].to_le_bytes());
+        }
+        pams::glove4_kernel::advise_huge(&v);
+        eprintln!("[glove_serve] ADD-1 row64 ARMED: n={} 64B rows (dn2 fused), {}MB (packed codes kept for arm switching)", g.n, (g.n * 64) >> 20);
+        Some(v)
+    } else {
+        None
+    };
     let mut k4 = if arm == 4 { Some(Kernel::new(&codes, &dn2, build_lv(&mu, &sigma))) } else { None };
-    let mut k2 = if arm == 2 { Some(Kernel2::new(&codes, &dn2, build_lv2(&mu, &sigma))) } else { None };
+    let mut k2 = if arm == 2 && !row64 { Some(Kernel2::<BYTES2, false>::new(&codes, &dn2, build_lv2(&mu, &sigma))) } else { None };
+    let mut k2p = if row64 {
+        Some(Kernel2::<64, true>::new(codes64.as_ref().unwrap(), &dn2, build_lv2(&mu, &sigma)))
+    } else {
+        None
+    };
+    // (e): attach the colocated per-edge code array (load-time tripwire vs
+    // the live graph/codes/dn2 — LFED class; loud refusal on mismatch).
+    let coloc: Option<Coloc2> = if let Some(p) = coloc_path.as_deref() {
+        let raw = fs::read(p).expect("GLOVE_COLOC read");
+        let c = Coloc2::parse(raw, &g, &codes, &dn2).unwrap_or_else(|e| {
+            eprintln!("=== GLOVE_COLOC TRIPWIRE FAIL: {e} ===");
+            std::process::exit(2);
+        });
+        pams::glove4_kernel::advise_huge(&c.raw);
+        eprintln!(
+            "[glove_serve] COLOC ARMED: {} ({}MB, k={}, tripwire PASSED)",
+            p,
+            c.raw.len() >> 20,
+            c.k
+        );
+        Some(c)
+    } else {
+        None
+    };
     let mut visited = Visited::new(g.n);
 
     let mut lat_ms: Vec<f64> = Vec::with_capacity(nq * passes.saturating_sub(1));
     let (mut wall_meas, mut evals_meas, mut rec_meas, mut n_meas) = (0.0f64, 0u64, 0.0f64, 0usize);
+    // NIGHT COUNCIL hard-gate metric (2026-12-02): FNV-1a over (sorted pool
+    // ids, evals, hits) per query, all passes — order-independent (heap-
+    // implementation-proof), bit-sensitive to ANY answer change. Every night
+    // lever's parity gate = this fingerprint identical across arms.
+    let mut ans_fnv: u64 = 0xcbf2_9ce4_8422_2325;
 
     for pass in 1..=passes {
         let measured = passes >= 2 && pass > 1;
@@ -119,10 +192,33 @@ fn main() {
             let q = &queries[qi];
             let tq = Instant::now();
             let w = if arm == 2 {
-                let k = k2.as_mut().unwrap();
-                k.prep(&q.qp);
-                visited.clear();
-                greedy2(&g, k, q.qn2, ef, &mut visited, kern, pf)
+                if let Some(cl) = coloc.as_ref() {
+                    let k = k2.as_mut().unwrap();
+                    k.prep(&q.qp);
+                    visited.clear();
+                    if heap4 {
+                        greedy2c_h4(&g, k, cl, q.qn2, ef, &mut visited, kern, pf)
+                    } else {
+                        greedy2c(&g, k, cl, q.qn2, ef, &mut visited, kern, pf)
+                    }
+                } else if let Some(k) = k2.as_mut() {
+                    k.prep(&q.qp);
+                    visited.clear();
+                    if heap4 {
+                        greedy2_h4(&g, k, q.qn2, ef, &mut visited, kern, pf)
+                    } else {
+                        greedy2(&g, k, q.qn2, ef, &mut visited, kern, pf)
+                    }
+                } else {
+                    let k = k2p.as_mut().unwrap();
+                    k.prep(&q.qp);
+                    visited.clear();
+                    if heap4 {
+                        greedy2_h4(&g, k, q.qn2, ef, &mut visited, kern, pf)
+                    } else {
+                        greedy2(&g, k, q.qn2, ef, &mut visited, kern, pf)
+                    }
+                }
             } else {
                 let k = k4.as_mut().unwrap();
                 k.prep(&q.qp);
@@ -138,6 +234,18 @@ fn main() {
             let hits = w.pool.iter().filter(|id| gt.contains(id)).count();
             rec_sum += hits as f64 / 100.0;
             evals_sum += w.evals;
+            {
+                let mut ids: Vec<u32> = w.pool.clone();
+                ids.sort_unstable();
+                for &id in ids.iter() {
+                    ans_fnv ^= id as u64;
+                    ans_fnv = ans_fnv.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                ans_fnv ^= w.evals;
+                ans_fnv = ans_fnv.wrapping_mul(0x0000_0100_0000_01b3);
+                ans_fnv ^= hits as u64;
+                ans_fnv = ans_fnv.wrapping_mul(0x0000_0100_0000_01b3);
+            }
         }
         let dt = t0.elapsed().as_secs_f64();
         if measured {
@@ -161,6 +269,7 @@ fn main() {
         }
     }
 
+    println!("[glove_serve] answer-fnv={:016x} (FNV-1a over sorted pool ids + evals + hits, all passes)", ans_fnv);
     if n_meas > 0 {
         lat_ms.sort_unstable_by(|a, b| a.total_cmp(b));
         let qps = (nq * n_meas) as f64 / wall_meas;
