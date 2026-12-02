@@ -78,3 +78,4 @@ Nerve #2 connected LIVE mid-run (symlink) — its alarm count froze at 17, zero 
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" --headless --disable-gpu \
       --print-to-pdf="/Users/mac/Desktop/YP_Autopoiesis_Connection_Map.pdf" /tmp/connmap.html
 | 50 | Boot guardian | systemd timer (2min) | boot-loop detect -> rollback to lkg-healthy -> push | n/a | ✅ live 2026-12-02 | /root/yp_bootguard.sh + yp-bootguard.timer; born from the first bad promotion |
+| 51 | Hardware self-awareness | organism (15th sense, hourly+boot) | body self-image: profile -> diff -> react/announce/remember | data/hardware_profile.json + history | ✅ live 2026-12-02 | yp_autonomic/hardware_profile.py + sensors/hardware.py; portal Body card; wrapper per-machine tuning reads it |
