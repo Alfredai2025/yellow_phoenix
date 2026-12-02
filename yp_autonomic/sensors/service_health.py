@@ -47,29 +47,57 @@ class ServiceHealthSensor(Sensor):
 
     def _check_api(self) -> List[Dict]:
         findings = []
-        try:
-            req = urllib.request.Request(self._api_url, method="GET")
-            req.add_header("Accept", "application/json")
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                if resp.status != 200:
-                    findings.append({
-                        "severity": "HIGH",
-                        "category": "service",
-                        "type": "api_down",
-                        "message": f"Flask API returned status {resp.status}",
-                        "target": "flask_api:5001",
-                        "auto_fixable": True,
-                        "status_code": resp.status,
-                    })
-        except Exception as e:
-            findings.append({
-                "severity": "LOW" if self._mesh_is_loaded() else "CRITICAL",
-                "category": "service",
-                "type": "api_unresponsive",
-                "message": f"Flask API unreachable: {e}",
-                "target": "flask_api:5001",
-                "auto_fixable": True,
-            })
+        max_attempts = 3
+        backoff = 2  # seconds
+        for attempt in range(1, max_attempts + 1):
+            try:
+                req = urllib.request.Request(self._api_url, method="GET")
+                req.add_header("Accept", "application/json")
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    if resp.status != 200:
+                        if attempt < max_attempts:
+                            logger.warning(
+                                "Health probe attempt %d returned %d, retrying in %ds",
+                                attempt, resp.status, backoff
+                            )
+                            time.sleep(backoff)
+                            continue
+                        # Final attempt failed with non-200
+                        findings.append({
+                            "severity": "HIGH",
+                            "category": "service",
+                            "type": "api_down",
+                            "message": f"Flask API returned status {resp.status} after {max_attempts} attempts",
+                            "target": "flask_api:5001",
+                            "auto_fixable": True,
+                            "status_code": resp.status,
+                        })
+                        logger.error("Health probe failed after %d attempts: status %d", max_attempts, resp.status)
+                        return findings
+                    # Success (200)
+                    if attempt > 1:
+                        logger.info("Health probe succeeded on attempt %d", attempt)
+                    return findings
+            except Exception as e:
+                if attempt < max_attempts:
+                    logger.warning(
+                        "Health probe attempt %d failed: %s, retrying in %ds",
+                        attempt, e, backoff
+                    )
+                    time.sleep(backoff)
+                    continue
+                # Final attempt failed with exception
+                severity = "LOW" if self._mesh_is_loaded() else "CRITICAL"
+                findings.append({
+                    "severity": severity,
+                    "category": "service",
+                    "type": "api_unresponsive",
+                    "message": f"Flask API unreachable after {max_attempts} attempts: {e}",
+                    "target": "flask_api:5001",
+                    "auto_fixable": True,
+                })
+                logger.error("Health probe failed after %d attempts: %s", max_attempts, e)
+                return findings
         return findings
 
     def _check_hnsw(self) -> List[Dict]:
