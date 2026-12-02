@@ -122,6 +122,8 @@ def main():
         from yp_autonomic.trend_monitor import TrendMonitor  # type: ignore
         tm = TrendMonitor()
         for item in (tm.diagnose() or [])[:3]:
+            if "nominal" in str(item).lower() or "no " in str(item).lower()[:4]:
+                continue  # all-clear is not a problem
             problems.append({
                 "kind": "trend",
                 "what": str(item)[:120],
