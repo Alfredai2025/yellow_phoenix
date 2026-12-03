@@ -47,7 +47,8 @@ from .wiring_health import WiringHealthSensor
 from .geometric_health import GeometricHealthSensor
 from .database_health import DatabaseHealthSensor
 from .encoder_drift import EncoderDriftSensor
-from .event_driven import EventDrivenSensor, FileSystemSensor
+from .event_driven import (EventDrivenSensor, FileSystemSensor,
+                           WalWatchSensor, FailedUnitsSensor)
 from .growth import GrowthSensor
 from .improvement import ImprovementSensor
 from .lid_sensor import LidSensor
@@ -64,6 +65,7 @@ __all__ = [
     "Sensor", "DummySensor",
     "WiringHealthSensor", "GeometricHealthSensor", "DatabaseHealthSensor",
     "EncoderDriftSensor", "EventDrivenSensor", "FileSystemSensor",
+    "WalWatchSensor", "FailedUnitsSensor",
     "GrowthSensor", "ImprovementSensor", "LidSensor",
     "ModuleDiscoverySensor", "PreventionSensor", "QueryLoadSensor",
     "ResourcePressureSensor", "SafetyGuardianSensor",

@@ -59,6 +59,9 @@ class RuleBasedCortex:
         ("geometric_health", "mesh_empty"): "heal",
         ("geometric_health", "mesh_degraded"): "notify",
         ("service_health", "hnsw_stale"): "rebuild_hnsw",
+        # fluid-5 (2026-12-03): event-driven failed-organ nerve — surface, never
+        # auto-restart (auto-restart loops are the F2 work order's territory)
+        ("service_health", "unit_failed"): "notify",
         ("module_discovery", "missing_bridge"): "auto_rewire",
         ("module_discovery", "orphan_module"): "notify",
         ("lid_state", "thermal_closed"): "thermal_sleep",

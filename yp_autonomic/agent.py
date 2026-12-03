@@ -101,6 +101,16 @@ class AutonomicAgent:
         except Exception as e:
             logger.warning(f"[Phase5] Could not register filesystem event sensor: {e}")
 
+        # fluid-5 (2026-12-03): feel WAL bloat and organ failures the moment
+        # they happen — the poll sweeps keep their cadence as the backstop.
+        try:
+            from yp_autonomic.sensors.event_driven import WalWatchSensor, FailedUnitsSensor
+            self.register_event_sensor(
+                WalWatchSensor(str(BASE_DIR / "data" / "yp_autonomic.db")))
+            self.register_event_sensor(FailedUnitsSensor())
+        except Exception as e:
+            logger.warning(f"[Phase5] Could not register fluid-5 event sensors: {e}")
+
         self.court = Court(self.enterprise)
         self.causal = DynamicCausalEngine()
         self.predictor = CausalPredictivePreemption(self.causal, self.enterprise)
