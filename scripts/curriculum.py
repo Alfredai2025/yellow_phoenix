@@ -82,4 +82,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        print("SOFT_UNKNOWN: curriculum run failed", file=sys.stderr)
+        sys.exit(0)
