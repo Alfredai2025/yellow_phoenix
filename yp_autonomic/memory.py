@@ -166,6 +166,21 @@ class CircuitBreaker:
             return False, f"Circuit: {action_type}/{target} exceeded {CIRCUIT_BREAKER_1H}/hour"
         return True, "Within limits"
 
+    # fluid-0b 2026-12-03: global storm ceiling (scan prerequisite). Counts the
+    # last hour of actions EXCLUDING this ceiling's own refusals (else the window
+    # never drains — deadlock). 600/h ~= 2x normal (~320/h with churn); tunable.
+    GLOBAL_ACTIONS_1H = 600
+
+    def global_can_execute(self) -> Tuple[bool, str]:
+        with _lock, _get_conn() as conn:
+            c = conn.execute(
+                "SELECT COUNT(*) FROM actions WHERE timestamp > datetime('now', '-1 hour') "
+                "AND (error IS NULL OR error NOT LIKE 'Global circuit%')"
+            ).fetchone()[0]
+        if c >= self.GLOBAL_ACTIONS_1H:
+            return False, f"Global circuit: {c} actions/hour >= {self.GLOBAL_ACTIONS_1H}"
+        return True, "ok"
+
 
 class AutonomicMemory:
     def __init__(self):

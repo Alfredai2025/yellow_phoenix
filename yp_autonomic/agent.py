@@ -388,6 +388,15 @@ class AutonomicAgent:
         action_type = decision.action_type
         target = decision.target
 
+        # fluid-0b: global storm ceiling before anything else (notify/none exempt —
+        # the operator alert channel must survive a storm; per-target breaker caps it)
+        if action_type not in ("none", "notify"):
+            g_ok, g_reason = self.memory.circuit_breaker.global_can_execute()
+            if not g_ok:
+                logger.warning(f"🌊 GLOBAL CIRCUIT: {g_reason} — refusing {action_type} on {target}")
+                self.memory.record_action(decision.event_id, action_type, target, "denied", False, g_reason)
+                return
+
         finding = decision.context if hasattr(decision, "context") else {}
         gov = self.governor.govern_decision(action_type, target, finding)
         if gov.verdict == "veto":
