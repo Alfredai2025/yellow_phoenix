@@ -10,6 +10,7 @@ Logs honestly to logs/self_question.log. Never crashes the bird.
 import subprocess
 import sys
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -64,4 +65,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        log("SOFT_UNKNOWN: self-question data source missing or empty?")
+        sys.exit(0)
