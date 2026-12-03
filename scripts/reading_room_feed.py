@@ -2,8 +2,9 @@
 """Reading Room learning split-pipe — feeds shelved texts through the SAME
 extraction + graph-seeding pattern droplets use (KnowledgeSeed). Manual,
 one-shot, idempotent. Read-only from data/reading_room/texts/.
-Never touches index/bench. Graph is in-memory per run (same as droplet path —
-persistence is a separate future decision, see chain Entry 756)."""
+Never touches index/bench. Graph persists via rm.export_graph to
+knowledge_graph.json after each run that seeds (the room's law; consumed by
+thought_loop's idea prompt since cal-6, 2026-12-03)."""
 import sys, json, os
 from pathlib import Path
 
@@ -65,8 +66,17 @@ def feed_graph() -> dict:
         if rm.is_exam(pid):
             rm.audit("REFUSE_EXAM", pid=pid, reason="graph pipe")
             continue
+        text_path = rm.TEXTS / f"{rm.safe_pid(pid)}.txt"
+        if not text_path.exists():
+            # 2026-12-03 (cal-6): a missing text (e.g. an optional self-seed
+            # whose file was never shelved) is a SKIP, not an ERROR — meals
+            # must be able to score CLEAN. Not marked fed: if the text shows
+            # up later it is digested then.
+            print(f"skip {pid}: text absent ({text_path.name}) — optional seed, not an error")
+            rm.audit("SKIP", pid=pid, reason="text absent (optional seed not shelved)")
+            continue
         try:
-            text = (rm.TEXTS / f"{rm.safe_pid(pid)}.txt").read_text()
+            text = text_path.read_text()
             de, dr, ne, nr = _seed_text(ks, text)
             fed["graph"].append(pid)
             summary["seeded"] += 1

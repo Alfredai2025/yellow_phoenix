@@ -58,7 +58,11 @@ def main() -> int:
 
     text = "\n".join(parts)
     TEXTS.mkdir(parents=True, exist_ok=True)
-    fp = TEXTS / f"self_digest_{TODAY}.txt"
+    # 2026-12-03 (cal-6): name the text by the room's own law — the feed
+    # looks up texts/<safe_pid(pid)>.txt = self_YYYY-MM-DD.txt. The old
+    # self_digest_ name never matched, so every self-digest errored at the
+    # next meal ("missing self seed") and the meal scored NOT CLEAN.
+    fp = TEXTS / (rm.safe_pid(PID) + ".txt")
     fp.write_text(text)
 
     import hashlib

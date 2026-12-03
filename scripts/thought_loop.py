@@ -186,6 +186,23 @@ def generate_idea(st):
                            + "\n".join("- " + (r[0] or "")[:110] for r in rows) + "\n\n") + payload
     except Exception:
         pass
+    # 2026-12-03 (cal-6) reading-room wire: the organism's own study graph,
+    # persisted by reading_room_feed (rm.export_graph -> knowledge_graph.json)
+    # after each meal, informs ideas. Same pattern as the library wire; the
+    # room's existing filename is reused (never duplicated).
+    try:
+        kg = os.path.join(BASE, "data", "reading_room", "knowledge_graph.json")
+        if os.path.exists(kg):
+            g = json.load(open(kg))
+            ents = sorted(g.get("entities", {}).items(),
+                          key=lambda kv: -(kv[1].get("sources", 0)))[:10]
+            if ents:
+                payload = ("READING ROOM (the organism's own study graph — the entities it has been "
+                           "reading most; let them inform a NON-obvious idea):\n"
+                           + "\n".join(f"- {name} ({e.get('kind', 'concept')}, sources {e.get('sources', 0)})"
+                                       for name, e in ents) + "\n\n") + payload
+    except Exception:
+        pass
     out = consult("gap_analysis", payload)
     m = {}
     for line in out.splitlines():
