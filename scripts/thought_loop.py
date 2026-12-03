@@ -182,7 +182,7 @@ def generate_idea(st):
     # problems) — its own ranked chronic wounds become the PRIORITY agenda.
     try:
         sd = json.load(open(os.path.join(BASE, "data", "self_diagnosis.json")))
-        probs = sd.get("problems", [])[:3]
+        probs = sd.get("problems", [])[:6]  # busy-knobs 2026-12-03: wider agenda (was 3)
         if probs:
             lines = ["YOUR OWN CHRONIC PROBLEMS (self-diagnosed from your action "
                      "ledger — a fix for one of THESE outranks any other idea):"]
@@ -590,12 +590,12 @@ def _open_work(st, outcome):
     except Exception:
         pass
     try:
-        probs = json.load(open(SD_JSON)).get("problems", [])[:3]
+        probs = json.load(open(SD_JSON)).get("problems", [])[:6]  # busy-knobs
         att = st.get("agenda_attempted", {})
         now = time.time()
         # fluid-remind 2026-12-03: work orders re-mind after 45 min (unresolved
         # homework re-arms the fast lane); other problems keep the 24h cooldown.
-        _REARM_WO = int(os.environ.get("THOUGHT_REARM_WORK_ORDER_SEC", "2700"))
+        _REARM_WO = int(os.environ.get("THOUGHT_REARM_WORK_ORDER_SEC", "900"))
         pending = [p for p in probs if now - float(att.get(_prob_key(p), 0))
                    > (_REARM_WO if p.get("kind") == "work_order" else 86400)]
         if pending:
@@ -639,9 +639,9 @@ def decide_pace(st, outcome):
     if reasons:
         st["idle_streak"] = 0
         agenda = "+".join(reasons)
-        if frac >= 0.85:
+        if frac >= 0.90:  # busy-knobs (was 0.85)
             return "slow", min(900, IDLE_MAX), f"agenda={agenda} {b} (tight)"
-        if frac >= 0.60:
+        if frac >= 0.75:  # busy-knobs (was 0.60)
             return "steady", max(FAST_GAP * 4, 180), f"agenda={agenda} {b} (watch)"
         return "fast", FAST_GAP, f"agenda={agenda} {b}"
     streak = int(st.get("idle_streak", 0))
