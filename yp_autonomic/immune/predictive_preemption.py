@@ -10,12 +10,16 @@ logger = logging.getLogger("yp.autonomic.immune.predictive")
 class PredictivePreemption:
     """Predict failures before they happen using causal chains and sensor trends."""
 
-    def __init__(self, causal_engine=None, enterprise=None, threshold: float = 0.25):
+    def __init__(self, causal_engine=None, enterprise=None, threshold: float = 0.25,
+                 wiring_decay_threshold: int = 5, enable_wiring_decay: bool = True):
         self.causal = causal_engine
         self.enterprise = enterprise
         self.threshold = threshold
+        self.wiring_decay_threshold = wiring_decay_threshold
+        self.enable_wiring_decay = enable_wiring_decay
         self._preempt_history: List[dict] = []
         self._last_readings: Dict[str, dict] = {}
+        self._wiring_stuck_counts: Dict[str, int] = {}
 
     def ingest(self, sensor_name: str, reading: dict):
         """Store latest reading from a sensor."""
@@ -26,8 +30,37 @@ class PredictivePreemption:
             "category": reading.get("category", "unknown"),
         }
 
+    def _decay_wiring_health_edges(self):
+        """Decay or drop wiring_health causal edges stuck at score 1.00."""
+        if not self.causal or not hasattr(self.causal, 'edges'):
+            return
+        edges = self.causal.edges
+        if not isinstance(edges, dict):
+            return
+        for edge_id, edge_data in edges.items():
+            # Identify edges that target wiring_health
+            target = edge_data.get('target', edge_data.get('effect', ''))
+            if 'wiring_health' not in target:
+                continue
+            score = edge_data.get('score', 0.0)
+            if score == 1.0:
+                count = self._wiring_stuck_counts.get(edge_id, 0) + 1
+                self._wiring_stuck_counts[edge_id] = count
+                if count >= self.wiring_decay_threshold:
+                    edge_data['score'] = 0.0
+                    logger.warning(
+                        "Decayed wiring_health edge %s (stuck at 1.0 for %d evaluations)",
+                        edge_id, count
+                    )
+                    self._wiring_stuck_counts[edge_id] = 0
+            else:
+                self._wiring_stuck_counts[edge_id] = 0
+
     def predict(self) -> List[dict]:
         """Return list of pre-emptive actions recommended now."""
+        if self.enable_wiring_decay:
+            self._decay_wiring_health_edges()
+
         actions = []
         now = time.time()
 
