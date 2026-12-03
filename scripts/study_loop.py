@@ -184,6 +184,10 @@ def _debts(st, now):
     return out, rowid
 
 
+# debt-clock state keys are short prefixes (exp_/learn_/selfq_), matching _debts
+_PREFIX = {"experiments": "exp", "learnings": "learn", "selfq": "selfq"}
+
+
 def one_beat(st):
     now = time.time()
     debts, rowid = _debts(st, now)
@@ -195,9 +199,10 @@ def one_beat(st):
                                capture_output=True, text=True, timeout=30)
             if r.returncode == 0:
                 started.append(f"{organ}({why})")
-                st[f"{organ}_last_start"] = now
+                p = _PREFIX[organ]
+                st[f"{p}_last_start"] = now
                 if rowid is not None and organ in ("learnings", "selfq"):
-                    st[f"{organ}_rowid"] = rowid
+                    st[f"{p}_rowid"] = rowid
             else:
                 say(f"START FAILED {unit}: {(r.stderr or '').strip()[:120]}")
         except Exception as e:
