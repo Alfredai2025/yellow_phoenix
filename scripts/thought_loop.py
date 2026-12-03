@@ -415,13 +415,15 @@ def one_cycle(st):
         say(f"=== COURT PRE-WRITE VETO {pid}: {pre.reason} — no files written ===")
         inbox("MEDIUM", f"court pre-write veto {pid}: {pre.reason}")
         return
+    # cal-7b: read the pre-write content BEFORE propose() writes — reading it
+    # after made every promotion log a fictitious +0/-0 diff.
+    old = open(os.path.join(BASE, target)).read() if os.path.exists(os.path.join(BASE, target)) else ""
     result = SelfModificationSandbox(project_root=BASE).propose(
         change_id=f"thought-{pid}", description=f"{desc} [brain-designed]", files={target: new_content})
     verdict = court.validate(SimpleNamespace(
         action_type="auto_rewire", target=target,
         context={"sandbox_result": result, "severity": "LOW", "sensor": "thought_loop"},
         approved_by="system"))
-    old = open(os.path.join(BASE, target)).read() if os.path.exists(os.path.join(BASE, target)) else ""
     st["processed"][pid] = {"sandbox": result, "court_passed": verdict.passed,
                             "court_reason": verdict.reason, "ts": time.time()}
     st["thoughts_today"]["count"] += 1
