@@ -83,3 +83,4 @@ Nerve #2 connected LIVE mid-run (symlink) — its alarm count froze at 17, zero 
     pandoc ~/yp_ann/CONNECTION_MAP_20261130.md --standalone --metadata title="YP Autopoiesis Connection Map" -o /tmp/connmap.html && \
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" --headless --disable-gpu \
       --print-to-pdf="/Users/mac/Desktop/YP_Autopoiesis_Connection_Map.pdf" /tmp/connmap.html
+| 49 | yp-autopoiesis sensors/actuators (service_health, rebuild_hnsw, +YP_BASE_DIR family) | base-dir config for all paths | YP_BASE_DIR env (the organism's own designed override) | was UNSET on server → Mac-path fallbacks (hnsw jam root) | ✅ WIRED 2026-12-03 via systemd drop-in `/etc/systemd/system/yp-autopoiesis.service.d/base-dir.conf` = /root/yellow_phoenix | drop-in + daemon-reload + restart |
