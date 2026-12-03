@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Continuous study loop (fluid-3, 2026-12-03).
+
+User word 2026-12-03: "yellow should be fluid and not scheduled — scheduled
+is scaffolding." selfq / learnings / experiments stop waiting for their
+clocks and run when there is DEBT. One lightweight loop drives them; the
+organs' entrypoints are untouched — the loop starts their EXISTING systemd
+services (so the units' own CPUQuota/MemoryMax/Nice still apply, a start on
+an already-active oneshot is a no-op, and the 30-min/30-min/hourly timers
+stay enabled as backstops — whoever starts an organ, the debt clock resets).
+
+Debt signals (checked each beat):
+  experiments: pending rows in data/experiment_queue.jsonl (LEVEL — the
+    queue drains; fast lane until empty). Re-arm YP_STUDY_EXP_GAP_S
+    (default 60s) between batches.
+  learnings:   actions-ledger grew since the last distill (new experience
+    to distill; the distiller is idempotent). Re-arm
+    YP_STUDY_LEARN_GAP_S (default 120s).
+  selfq:       actions-ledger grew by >= YP_STUDY_SELFQ_MIN_NEW rows
+    (default 200 — roughly the experience volume of one old 30-min meal)
+    AND the last meal started >= YP_STUDY_SELFQ_GAP_S ago (default 1500s;
+    a meal itself runs ~35min). On a quiet box meals are skipped — nothing
+    new to ask about.
+  curiosity_goals.jsonl sig change = EVENT WAKE (re-check debts now).
+
+Pace: any organ started -> fast gap YP_STUDY_FAST_GAP_S (default 50s);
+nothing owed -> backoff 60/120/300 -> YP_STUDY_IDLE_MAX_S (default 900).
+Budget pacing from llm_consult's own ledger (the organs' LLM ceilings stay
+the hard stop; this only paces): >=60% of the day cap -> steady (>=180s);
+>=85% -> slow (idle-max); at cap -> idle until the UTC reset.
+Guards (every beat): wrap2-orch active -> idle (quiet box for the scoring
+window; probe failure fails closed); load1 > YP_FLUID_LOAD_CAP (default 10)
+-> idle; no NEW starts while guarded (runs already in flight finish — the
+wrap2 orchestrator's own heavy-job wait handles the window). STOP file
+/root/yellow_phoenix/STOP_FLUID halts the loop.
+"""
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DB = REPO_ROOT / "data" / "yp_autonomic.db"
+EXP_QUEUE = REPO_ROOT / "data" / "experiment_queue.jsonl"
+GOALS = REPO_ROOT / "data" / "curiosity_goals.jsonl"
+STOP = REPO_ROOT / "STOP_FLUID"
+
+FAST_GAP = int(os.environ.get("YP_STUDY_FAST_GAP_S", "50"))
+IDLE_MAX = int(os.environ.get("YP_STUDY_IDLE_MAX_S", "900"))
+EXP_GAP = int(os.environ.get("YP_STUDY_EXP_GAP_S", "60"))
+LEARN_GAP = int(os.environ.get("YP_STUDY_LEARN_GAP_S", "120"))
+SELF_Q_GAP = int(os.environ.get("YP_STUDY_SELFQ_GAP_S", "1500"))
+SELF_Q_MIN_NEW = int(os.environ.get("YP_STUDY_SELFQ_MIN_NEW", "200"))
+LOAD_CAP = float(os.environ.get("YP_FLUID_LOAD_CAP", "10"))
+GUARD_RECHECK = int(os.environ.get("YP_STUDY_GUARD_RECHECK_S", "300"))
+BREATH = 15
+
+ORGANS = {  # name -> systemd unit (the EXISTING entrypoints, unchanged)
+    "experiments": "yp-experiments.service",
+    "learnings": "yp-learnings.service",
+    "selfq": "yp-selfq.service",
+}
+
+
+def say(msg):
+    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] study-loop: {msg}", flush=True)
+
+
+# ---------------- cheap signals ----------------
+
+def _sig(path):
+    try:
+        s = os.stat(path)
+        return [int(s.st_mtime), s.st_size]
+    except Exception:
+        return None
+
+
+def _exp_pending():
+    try:
+        n = 0
+        with open(EXP_QUEUE, "r", encoding="utf-8") as f:
+            for line in f:
+                if '"status": "pending"' in line:
+                    n += 1
+        return n
+    except FileNotFoundError:
+        return 0
+    except Exception:
+        return None
+
+
+def _actions_rowid():
+    try:
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        n = con.execute("SELECT MAX(rowid) FROM actions").fetchone()[0]
+        con.close()
+        return n or 0
+    except Exception:
+        return None
+
+
+def _svc_active(unit):
+    try:
+        r = subprocess.run(["systemctl", "is-active", unit],
+                           capture_output=True, text=True, timeout=10)
+        return (r.stdout or "").strip() in ("active", "activating")
+    except Exception:
+        return False
+
+
+def _load1():
+    try:
+        return os.getloadavg()[0]
+    except Exception:
+        return 0.0
+
+
+def _wrap2_active():
+    """wrap2* scoring window guard — probe failure fails CLOSED (idle)."""
+    try:
+        r = subprocess.run(["systemctl", "is-active", "wrap2-orch"],
+                           capture_output=True, text=True, timeout=10)
+        return (r.stdout or "").strip() in ("active", "activating", "reloading")
+    except Exception:
+        return True
+
+
+def _budget_frac():
+    """Day spend vs cap from llm_consult's ledger — paces only; the organs'
+    own ceilings stay the hard stop."""
+    try:
+        sys.path.insert(0, str(REPO_ROOT))
+        from yp_autonomic import llm_consult as lc
+        return lc._day_tokens() / max(1, lc.DAILY_TOKEN_CAP)
+    except Exception:
+        return 0.0
+
+
+def _guard_reason():
+    if _wrap2_active():
+        return "wrap2-orch active — quiet box for the scoring window"
+    load = _load1()
+    if load > LOAD_CAP:
+        return f"load1={load:.1f} > cap {LOAD_CAP}"
+    return None
+
+
+# ---------------- debt + beat ----------------
+
+def _debts(st, now):
+    """[(organ, why)] owed right now. Organs already running (started by
+    anyone — timer backstop included) reset their debt clock instead."""
+    out = []
+    rowid = _actions_rowid()
+
+    if _svc_active(ORGANS["experiments"]):
+        st["exp_last_start"] = now
+    else:
+        pend = _exp_pending()
+        if pend and now - st.get("exp_last_start", 0) >= EXP_GAP:
+            out.append(("experiments", f"queue:{pend}"))
+
+    if _svc_active(ORGANS["learnings"]):
+        st["learn_last_start"] = now
+        if rowid is not None:
+            st["learn_rowid"] = rowid
+    elif (rowid is not None and st.get("learn_rowid") is not None
+          and rowid != st["learn_rowid"]
+          and now - st.get("learn_last_start", 0) >= LEARN_GAP):
+        out.append(("learnings", f"ledger:{st['learn_rowid']}->{rowid}"))
+
+    if _svc_active(ORGANS["selfq"]):
+        st["selfq_last_start"] = now
+        if rowid is not None:
+            st["selfq_rowid"] = rowid
+    elif (rowid is not None and st.get("selfq_rowid") is not None
+          and rowid - st["selfq_rowid"] >= SELF_Q_MIN_NEW
+          and now - st.get("selfq_last_start", 0) >= SELF_Q_GAP):
+        out.append(("selfq", f"experience+{rowid - st['selfq_rowid']}"))
+
+    return out, rowid
+
+
+def one_beat(st):
+    now = time.time()
+    debts, rowid = _debts(st, now)
+    started = []
+    for organ, why in debts:
+        unit = ORGANS[organ]
+        try:
+            r = subprocess.run(["systemctl", "start", unit],
+                               capture_output=True, text=True, timeout=30)
+            if r.returncode == 0:
+                started.append(f"{organ}({why})")
+                st[f"{organ}_last_start"] = now
+                if rowid is not None and organ in ("learnings", "selfq"):
+                    st[f"{organ}_rowid"] = rowid
+            else:
+                say(f"START FAILED {unit}: {(r.stderr or '').strip()[:120]}")
+        except Exception as e:
+            say(f"=== START ERROR {unit} (loud, loop survives): {e} ===")
+    if started:
+        say(f"started: {', '.join(started)}")
+    return started
+
+
+def decide_pace(st, started):
+    frac = _budget_frac()
+    b = f"budget={frac * 100:.0f}%"
+    if frac >= 1.0:
+        st["idle_streak"] = 0
+        return "capped", IDLE_MAX, f"{b} ceiling — idle until UTC day reset"
+    if started:
+        st["idle_streak"] = 0
+        agenda = "+".join(s.split("(")[0] for s in started)
+        if frac >= 0.85:
+            return "slow", min(900, IDLE_MAX), f"agenda={agenda} {b} (tight)"
+        if frac >= 0.60:
+            return "steady", max(FAST_GAP * 4, 180), f"agenda={agenda} {b} (watch)"
+        return "fast", FAST_GAP, f"agenda={agenda} {b}"
+    streak = int(st.get("idle_streak", 0))
+    ladder = [60, 120, 300, IDLE_MAX]
+    delay = ladder[min(streak, len(ladder) - 1)]
+    st["idle_streak"] = streak + 1
+    return "idle", delay, f"backoff-step={streak + 1} {b} reason=quiet"
+
+
+def _debt_due(st):
+    """Masked wake check: would any debt fire right now? (Used to decide if
+    ledger movement during a sleep is worth waking for.)"""
+    now = time.time()
+    rowid = _actions_rowid()
+    if rowid is None:
+        return False
+    if (st.get("learn_rowid") is not None and rowid != st["learn_rowid"]
+            and now - st.get("learn_last_start", 0) >= LEARN_GAP):
+        return True
+    if (st.get("selfq_rowid") is not None
+            and rowid - st["selfq_rowid"] >= SELF_Q_MIN_NEW
+            and now - st.get("selfq_last_start", 0) >= SELF_Q_GAP):
+        return True
+    pend = _exp_pending()
+    if pend and now - st.get("exp_last_start", 0) >= EXP_GAP:
+        return True
+    return False
+
+
+def _interruptible_sleep(delay, st, full=True):
+    """<=15s breaths. Always wakes on STOP or a wrap2 flip; with full=True
+    also on experiment-queue/curiosity-goals changes and on ledger movement
+    ONCE a debt is actually due (a live ledger moves every few seconds —
+    waking per row would be a treadmill). Guard sleeps pass full=False."""
+    deadline = time.time() + delay
+    while True:
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return "elapsed"
+        if os.path.exists(STOP):
+            return "stop"
+        if _wrap2_active() != st.get("last_wrap2"):
+            return "event"
+        if full:
+            if _sig(GOALS) != st.get("last_cg_sig"):
+                return "event"
+            if _exp_pending() != st.get("last_exp_pending"):
+                return "event"
+            if _debt_due(st):
+                return "event"
+        time.sleep(min(BREATH, remaining))
+
+
+def _refresh(st):
+    st["last_wrap2"] = _wrap2_active()
+    st["last_cg_sig"] = _sig(GOALS)
+    st["last_exp_pending"] = _exp_pending()
+
+
+def main():
+    now = time.time()
+    st = {"idle_streak": 0,
+          "exp_last_start": 0.0,
+          "learn_last_start": now, "learn_rowid": _actions_rowid(),
+          "selfq_last_start": now, "selfq_rowid": _actions_rowid()}
+    _refresh(st)
+    if "--probe" in sys.argv:
+        debts, _ = _debts(st, now)
+        print(f"probe: exp_pending={st['last_exp_pending']} "
+              f"debts={[f'{o}:{w}' for o, w in debts]} "
+              f"budget={_budget_frac() * 100:.0f}% "
+              f"wrap2_active={st['last_wrap2']} load1={_load1():.2f} "
+              f"guard={_guard_reason()!r} stop={os.path.exists(STOP)}")
+        return
+    say(f"=== STUDY LOOP ARMED (fluid-3) — debt-driven selfq/learnings/experiments, "
+        f"fast gap {FAST_GAP}s, idle backoff 60s→{IDLE_MAX}s, exp-gap {EXP_GAP}s, "
+        f"learn-gap {LEARN_GAP}s, selfq {SELF_Q_MIN_NEW}new/{SELF_Q_GAP}s, "
+        f"load cap {LOAD_CAP}, wrap2-guard on, stop file {STOP} ===")
+    while True:
+        if os.path.exists(STOP):
+            say("STOP_FLUID present — halting")
+            return
+        guard = _guard_reason()
+        if guard:
+            st["idle_streak"] = 0
+            say(f"pace=guarded next={GUARD_RECHECK}s reason={guard}")
+            _refresh(st)
+            if _interruptible_sleep(GUARD_RECHECK, st, full=False) == "event":
+                say("pace=wake — state changed during guard sleep")
+            continue
+        started = one_beat(st)
+        _refresh(st)
+        pace, delay, why = decide_pace(st, started)
+        say(f"pace={pace} next={int(delay)}s {why}")
+        if _interruptible_sleep(delay, st) == "event":
+            say("pace=wake — event during sleep, re-checking debts now")
+
+
+if __name__ == "__main__":
+    main()
