@@ -64,15 +64,23 @@ def banner(msg: str):
 
 
 def pick_proposals(limit: int):
-    """Draw pending proposals from the drawer, READ-ONLY."""
+    """Draw pending proposals from the drawer, READ-ONLY.
+
+    2026-12-03 (cal-1): draw DISTINCT ideas, not rows — the drawer was 99.5%
+    fossil duplicates (7,524 identical janitor rows among 7,564 pending), so a
+    random row draw returned the same idea twice every cycle. GROUP BY
+    (target, description) collapses each idea family to one draw; MIN(id)
+    picks the representative row (SQLite takes the other bare columns from
+    that same row)."""
     if not DB_PATH.exists():
         banner(f"STAGE pick FAILED — proposals DB missing: {DB_PATH}")
         return None
     try:
         con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
         rows = con.execute(
-            "SELECT id, target, description, risk_score FROM proposals "
-            "WHERE status='pending' ORDER BY RANDOM() LIMIT ?",
+            "SELECT MIN(id), target, description, risk_score FROM proposals "
+            "WHERE status='pending' GROUP BY target, description "
+            "ORDER BY RANDOM() LIMIT ?",
             (limit,),
         ).fetchall()
         con.close()
