@@ -104,7 +104,7 @@ class SystemHygieneSensor(Sensor):
         try:
             result = subprocess.run(
                 ["pgrep", "-f", "python.*yellow_phoenix"],
-                capture_output=True, text=True, timeout=7
+                capture_output=True, text=True, timeout=10
             )
             if result.returncode == 0:
                 pids = [p.strip() for p in result.stdout.strip().split("\n") if p.strip()]
@@ -116,7 +116,7 @@ class SystemHygieneSensor(Sensor):
                         # Check process age via ps
                         ps_result = subprocess.run(
                             ["ps", "-p", pid, "-o", "etime="],
-                            capture_output=True, text=True, timeout=3
+                            capture_output=True, text=True, timeout=4
                         )
                         etime = ps_result.stdout.strip()
                         # Simple heuristic: if etime contains '-' it's days old
