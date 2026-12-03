@@ -104,6 +104,10 @@ def generate_idea(st):
     fails = st.get("target_fails", {})
     benched = sorted(t for t, c in fails.items() if c >= 3)
     recent_fails = [f"{k}: {str(v)[:80]}" for k, v in list(st["processed"].items())[-6:]]
+    # 2026-12-03 (cal-2): target-gate rejections are recorded now — show them
+    # to the brain so it stops re-filing hallucinated paths (the 53x
+    # 'scripts/yp_governor.py' loop: real script is vines_governor.py).
+    rejected = st.get("rejected_targets", [])[-20:]
     payload = (
         "The organism's mutation drawer is EMPTY — no pending ideas. Based on this live "
         "telemetry, propose ONE concrete, safe, single-file improvement.\n\n"
@@ -111,6 +115,8 @@ def generate_idea(st):
         f"sleep_current: {soak.get('sleep_current')}\n"
         f"ideas already tried (do NOT repeat): {json.dumps(tried)}\n"
         f"benched targets (repeated failures — do NOT use): {json.dumps(benched)}\n"
+        f"rejected targets (the target gate REFUSED these paths — they do not exist "
+        f"or are not legal; do NOT refile them or invent similar names): {json.dumps(rejected)}\n"
         f"recent failed/rejected attempts (do NOT refile): {json.dumps(recent_fails)[:1500]}\n\n"
         "Rules: target must be ONE existing Python file under yp_autonomic/ or scripts/ "
         "(small, stdlib-only change). Answer in EXACTLY this format:\n"
@@ -195,6 +201,7 @@ def generate_idea(st):
             or ".." in target or not (target.startswith("yp_autonomic/") or target.startswith("scripts/") or target.startswith("command/"))  # 2026-11-30: the portal is a legal brain target (self-improving face)
             or _benched(st, target)):
         say(f"brain idea rejected by target gate: {target!r}")
+        _record_rejected(st, target, m["DESCRIPTION"])  # cal-2: rejections are remembered
         return None
     if m["DESCRIPTION"] in st.get("processed_desc", []):
         say(f"brain idea is a repeat, skipped: {m['DESCRIPTION']!r}")
@@ -236,6 +243,17 @@ def _benched(st, target):
 def _record_fail(st, target):
     tf = st.setdefault("target_fails", {})
     tf[target] = tf.get(target, 0) + 1
+
+
+def _record_rejected(st, target, desc):
+    """2026-12-03 (cal-2): persist target-gate rejections (cap 20) so the idea
+    prompt can show the brain what NOT to refile — before this, rejections
+    evaporated and the brain re-hallucinated the same path every cycle."""
+    rt = st.setdefault("rejected_targets", [])
+    entry = f"{target} :: {str(desc)[:80]}"
+    if entry not in rt:
+        rt.append(entry)
+    del rt[:-20]
 
 
 # 2026-11-30 skill-draft hook: every successful promotion leaves a lesson draft

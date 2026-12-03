@@ -11,6 +11,7 @@ the autopoiesis report shows it. The organism diagnoses; the organism cures.
 """
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import time
@@ -101,13 +102,38 @@ def main():
                             break
                 except Exception:
                     pass
+                # 2026-12-03 (cal-2): resolve the unit's REAL script from its
+                # ExecStart — the brain was hallucinating paths from the unit
+                # name ('yp-governor' -> 'scripts/yp_governor.py', rejected by
+                # the target gate 53x; the real script is vines_governor.py).
+                script = ""
+                try:
+                    ex = subprocess.run(
+                        ["systemctl", "show", "-p", "ExecStart", unit, "--value"],
+                        capture_output=True, text=True, timeout=10).stdout
+                    m = re.search(r"((?:/\S+?|scripts/|yp_autonomic/|command/)\S*?\.py)\b", ex)
+                    if m:
+                        p = m.group(1)
+                        if p.startswith("/"):
+                            try:
+                                p = str(Path(p).resolve().relative_to(BASE.resolve()))
+                            except Exception:
+                                pass  # outside the repo — keep the absolute path
+                        script = p
+                except Exception:
+                    pass
+                hint = ("the error line says why; fix the script " + script
+                        + " (the unit's real ExecStart target) or its exit-code "
+                        "semantics (a partial success should not exit non-zero)"
+                        if script else
+                        "the error line says why; fix the script (scripts/ is yours) "
+                        "or its exit-code semantics (a partial success should not "
+                        "exit non-zero)")
                 problems.append({
                     "kind": "failed_organ",
                     "what": f"{unit} is in failed state" + (f" — last error: {why}" if why else ""),
                     "count_7d": None,
-                    "hint": "the error line says why; fix the script (scripts/ is yours) "
-                            "or its exit-code semantics (a partial success should not "
-                            "exit non-zero)",
+                    "hint": hint,
                 })
     except Exception:
         pass
