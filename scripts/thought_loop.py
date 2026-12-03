@@ -9,9 +9,12 @@ Each cycle (default 30 min, THOUGHT_INTERVAL_SEC):
   3. The brain designs the fix (llm_consult.consult) — reuses data/brain_designed/<id>.py
      when it already exists (cost discipline; the drawer's ideas repeat).
   4. Local py_compile gate (fast fail, no sandbox spend).
-  5. SelfModificationSandbox.propose() — the EXISTING pipeline, gates untouched:
-     syntax sweep → import smoke → change validation → git tag → promote.
-  6. Court.validate() on the outcome (Rule 3 semantics: auto_rewire needs sandbox success).
+  5. Court.validate() on the INTENT (cal-7 2026-12-03: pre-write review — a
+     veto means no write; Rules 1/2/4 apply pre-write).
+  6. SelfModificationSandbox.propose() — the EXISTING pipeline, gates untouched:
+     syntax sweep → import smoke → change validation → git tag → promote —
+     then Court.validate() on the outcome (Rule 3 semantics: auto_rewire
+     needs sandbox success).
   7. Log + operator inbox line per thought. Loud banners on failure (P27).
 
 Sidecar by design: the running smoke server's code is NOT modified; promoted changes take
@@ -390,9 +393,31 @@ def one_cycle(st):
         os.unlink(tmp); return
     os.unlink(tmp)
 
+    # 2026-12-03 (cal-7): the court reviews the INTENT before the sandbox
+    # writes anything — a veto means NO write. Previously validate() ran
+    # after propose(), so a court veto could only label an already-written
+    # change. Rule 3 binds action_type 'auto_rewire' to sandbox_result.success
+    # (it would veto every pre-write call), so the pre-write review uses the
+    # intent action_type — Rules 1/2/4 (evidence, severity, confidence) apply
+    # pre-write; Rule 3 keeps its post-write meaning, unchanged, below. The
+    # rollback-to-tag alternative was rejected: git reset --hard under a live
+    # organism races the lkg snapshot commits, and with the pre-write gate a
+    # post-write veto on a successful sandbox cannot occur (severity LOW,
+    # confidence 0.9, no enterprise link — court.py rules verified).
+    court = Court()
+    pre = court.validate(SimpleNamespace(
+        action_type="auto_rewire_intent", target=target,
+        context={"severity": "LOW", "sensor": "thought_loop", "confidence": 0.9,
+                 "description": desc[:120]},
+        approved_by="system"))
+    if not pre.passed:
+        st["processed"][pid] = {"court_pre_veto": pre.reason, "ts": time.time()}
+        say(f"=== COURT PRE-WRITE VETO {pid}: {pre.reason} — no files written ===")
+        inbox("MEDIUM", f"court pre-write veto {pid}: {pre.reason}")
+        return
     result = SelfModificationSandbox(project_root=BASE).propose(
         change_id=f"thought-{pid}", description=f"{desc} [brain-designed]", files={target: new_content})
-    verdict = Court().validate(SimpleNamespace(
+    verdict = court.validate(SimpleNamespace(
         action_type="auto_rewire", target=target,
         context={"sandbox_result": result, "severity": "LOW", "sensor": "thought_loop"},
         approved_by="system"))
