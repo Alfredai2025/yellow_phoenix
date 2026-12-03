@@ -33,7 +33,7 @@ class SemanticMemory:
         t0 = time.time()
         try:
             engine = self._get_engine()
-            raw = engine.search_with_sah(query_text, k=top_k)
+            raw = engine.search(query_text, top_k=top_k)  # wire-1: modern engine API (search_with_sah retired)
 
             # search_with_sah returns a dict like {"results": [...], "source": ..., "latency_ms": ...}
             if isinstance(raw, dict):

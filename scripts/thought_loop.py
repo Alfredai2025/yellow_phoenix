@@ -350,6 +350,29 @@ def design(pid, target, mtype, desc, rationale, risk):
         return open(cached).read()
     src = open(os.path.join(BASE, target)).read()
     orig_names = _surface(src)
+    # wire-2/3/4 (2026-12-03, user word 'wire them'): consult OWN EXPERIENCE first —
+    # learnings + what-worked + own promotions, before any external LLM call.
+    experience_ctx = ""
+    try:
+        import sqlite3 as _sq
+        _db = _sq.connect("file:" + os.path.join(BASE, "data", "yp_autonomic.db") + "?mode=ro", uri=True)
+        _lines = []
+        for r in _db.execute("SELECT sensor, category, action_type, attempts, ROUND(success_rate,2) "
+                             "FROM learnings ORDER BY attempts DESC LIMIT 8"):
+            _lines.append(f"- learning: {r[0]}:{r[1]} -> {r[2]}: {r[4]} success over {r[3]} attempts")
+        for r in _db.execute("SELECT action_type, substr(target,1,40), MAX(timestamp) FROM actions "
+                             "WHERE success=1 AND timestamp > datetime('now','-7 days') "
+                             "GROUP BY action_type, target ORDER BY 3 DESC LIMIT 6"):
+            _lines.append(f"- worked: {r[0]} on {r[1]} (last {r[2]})")
+        _db.close()
+        for p in (st.get("promoted") or [])[-4:]:
+            _lines.append(f"- own promoted fix: {str(p)[:70]}")
+        if _lines:
+            experience_ctx = ("OWN EXPERIENCE (this organism's measured history — consult BEFORE proposing; "
+                              "prefer what worked, do not re-propose what failed):\n"
+                              + "\n".join(_lines) + "\n\n")
+    except Exception:
+        pass
     skills_ctx = ""
     try:
         idx = []
@@ -367,7 +390,7 @@ def design(pid, target, mtype, desc, rationale, risk):
     except Exception:
         pass
     payload = (
-        skills_ctx +
+        experience_ctx + skills_ctx +
         f"MUTATION PROPOSAL {pid}\n"
         f"target file: {target}\nmutation_type: {mtype}\nrisk_score: {risk}\n"
         f"description: {desc}\nrationale: {rationale}\n\n"

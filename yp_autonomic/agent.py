@@ -21,6 +21,7 @@ from yp_autonomic.cortex.correlation import CrossCorrelationEngine
 from yp_autonomic.governor import SafetyGovernor
 from yp_autonomic.meta_review import meta_review_decision, grade_action
 from yp_autonomic.holographic_memory import HolographicMemory
+from yp_autonomic.semantic_memory import SemanticMemory  # wire-1 2026-12-03 (restore)
 from yp_autonomic.cortex.court import Court, Verdict
 from yp_autonomic.cortex.causal import DynamicCausalEngine
 from yp_autonomic.sandbox import SelfModificationSandbox
@@ -70,6 +71,7 @@ class AutonomicAgent:
         self.actuators["clean_disk"] = CleanDiskActuator()
         self.enterprise = EnterpriseSoakController(self)
         self.holographic_memory = HolographicMemory()
+        self.semantic_memory = SemanticMemory()  # wire-1: library context for every finding
         # HOLOGRAPHIC INJECTION: load all paper hashes into cascade
         if self.holographic_memory._active and self.holographic_memory._ptr:
             try:
@@ -347,6 +349,10 @@ class AutonomicAgent:
         for finding in throttled:
             finding["sensor"] = sensor.name
             finding = self.holographic_memory.enrich(finding)
+            try:
+                finding = self.semantic_memory.enrich(finding)  # wire-1: rag_context for the court
+            except Exception as _se:
+                logger.debug(f"semantic enrich skipped: {_se}")
             if hasattr(self, "causal") and self.causal:
                 finding["causal_chain"] = self.causal.chain(finding.get("sensor", "unknown"))
                 if finding["causal_chain"]:
@@ -577,6 +583,10 @@ class AutonomicAgent:
         finding["sensor"] = sensor_name
         if hasattr(self, "holographic_memory") and self.holographic_memory:
             finding = self.holographic_memory.enrich(finding)
+            try:
+                finding = self.semantic_memory.enrich(finding)  # wire-1: rag_context for the court
+            except Exception as _se:
+                logger.debug(f"semantic enrich skipped: {_se}")
         if hasattr(self, "causal") and self.causal:
             finding["causal_chain"] = self.causal.chain(sensor_name)
         event = AutonomicEvent(
