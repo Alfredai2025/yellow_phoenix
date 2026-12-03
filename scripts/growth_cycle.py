@@ -24,6 +24,7 @@ passed, overall_score >= 0.7, no regression vs the original's baseline.
 P27: loud failures (banner + nonzero exit), artifact verified after write.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -45,6 +46,27 @@ from yp_autonomic.sandbox import SelfModificationSandbox  # noqa: E402
 
 DB_PATH = REPO_ROOT / "data" / "mutation_proposals.db"
 RESULTS_PATH = REPO_ROOT / "data" / "growth_results.jsonl"
+# fluid-1 (2026-12-03): cross-entrypoint mutex — the timer batch and the
+# continuous growth loop (scripts/growth_loop.py) share this flock so two
+# cycles never overlap (testbed load + LLM share stay as designed).
+LOCK_PATH = REPO_ROOT / "data" / ".growth_cycle.lock"
+
+
+def _cycle_lock():
+    """Non-blocking exclusive flock. Returns the open fd (lock held) or None
+    (another cycle in flight). Closing the fd releases the lock."""
+    fd = None
+    try:
+        fd = os.open(str(LOCK_PATH), os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        return None
 
 WINNER_SCORE_GATE = 0.7  # evaluator: >=0.7 == "Good - review and consider approval"
 
@@ -348,6 +370,74 @@ def append_result(row) -> bool:
     return True
 
 
+def run_cycles(ideas, num_variants=3, dry_run=False) -> int:
+    """One growth cycle over the given ideas: mutation -> testbed -> fitness
+    -> winner gates -> (live mode) sandbox.propose + immune integration,
+    then one results row. Extracted from main() (fluid-1, 2026-12-03) so the
+    timer batch AND the continuous growth loop drive the SAME machinery —
+    every gate unchanged, never bypassed. A non-blocking flock serializes
+    cycles across entrypoints (a second caller skips quietly, rc 0)."""
+    fd = _cycle_lock()
+    if fd is None:
+        banner("another growth cycle in flight (flock held) — skipping")
+        return 0
+    try:
+        mode = "dry-run" if dry_run else "live"
+
+        engine = MutationEngine()
+        evaluator = FitnessEvaluator()
+        testbed = SandboxTestbed(project_root=str(REPO_ROOT))
+
+        row = {"ts": time.time(),
+               "ts_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               "mode": mode,
+               "ideas": []}
+
+        for idea in ideas:
+            banner(f"idea {idea['id']} -> {idea['target']}: "
+                   f"{str(idea['description'])[:80]}")
+            rec, winner = run_idea(idea, engine, evaluator, testbed, num_variants)
+            row["ideas"].append(rec)
+            if "error" in rec:
+                continue
+
+            winner_rec = rec.get("winner")
+            if winner and winner_rec and winner_rec["all_gates"]:
+                wvar, _wscore = winner
+                if dry_run:
+                    winner_rec["would_promote"] = True
+                    banner(f"DRY-RUN — winner {wvar['id']} passed ALL gates; "
+                           f"would propose {idea['target']} "
+                           f"(score {winner_rec['overall_score']})")
+                else:
+                    sandbox = SelfModificationSandbox(project_root=str(REPO_ROOT))
+                    change_id = f"growth-{idea['id']}-{int(time.time())}"
+                    res = sandbox.propose(
+                        change_id,
+                        f"growth-cycle winner: {str(idea['description'])[:80]}",
+                        {idea["target"]: wvar["code"]})
+                    winner_rec["promoted"] = bool(res.get("success"))
+                    winner_rec["promote_result"] = res
+                    if res.get("success"):
+                        banner(f"PROMOTED via sandbox — {change_id}")
+                        _integrate(change_id, idea)
+                    else:
+                        banner(f"PROMOTION REJECTED by sandbox — {res}")
+            elif winner_rec:
+                failed = [g for g, ok in winner_rec["gates"].items() if not ok]
+                banner(f"idea {idea['id']}: winner held by gates {failed}")
+
+        if not append_result(row):
+            return 2
+        banner(f"cycle done — results appended to {RESULTS_PATH}")
+        return 0
+    finally:
+        try:
+            os.close(fd)  # releases the flock
+        except OSError:
+            pass
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="One FrankenClaw growth cycle (see module docstring).")
@@ -381,53 +471,7 @@ def main() -> int:
             banner("no pending proposals — nothing to do")
             return 0
 
-    engine = MutationEngine()
-    evaluator = FitnessEvaluator()
-    testbed = SandboxTestbed(project_root=str(REPO_ROOT))
-
-    row = {"ts": time.time(),
-           "ts_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "mode": mode,
-           "ideas": []}
-
-    for idea in ideas:
-        banner(f"idea {idea['id']} -> {idea['target']}: "
-               f"{str(idea['description'])[:80]}")
-        rec, winner = run_idea(idea, engine, evaluator, testbed, args.variants)
-        row["ideas"].append(rec)
-        if "error" in rec:
-            continue
-
-        winner_rec = rec.get("winner")
-        if winner and winner_rec and winner_rec["all_gates"]:
-            wvar, _wscore = winner
-            if args.dry_run:
-                winner_rec["would_promote"] = True
-                banner(f"DRY-RUN — winner {wvar['id']} passed ALL gates; "
-                       f"would propose {idea['target']} "
-                       f"(score {winner_rec['overall_score']})")
-            else:
-                sandbox = SelfModificationSandbox(project_root=str(REPO_ROOT))
-                change_id = f"growth-{idea['id']}-{int(time.time())}"
-                res = sandbox.propose(
-                    change_id,
-                    f"growth-cycle winner: {str(idea['description'])[:80]}",
-                    {idea["target"]: wvar["code"]})
-                winner_rec["promoted"] = bool(res.get("success"))
-                winner_rec["promote_result"] = res
-                if res.get("success"):
-                    banner(f"PROMOTED via sandbox — {change_id}")
-                    _integrate(change_id, idea)
-                else:
-                    banner(f"PROMOTION REJECTED by sandbox — {res}")
-        elif winner_rec:
-            failed = [g for g, ok in winner_rec["gates"].items() if not ok]
-            banner(f"idea {idea['id']}: winner held by gates {failed}")
-
-    if not append_result(row):
-        return 2
-    banner(f"cycle done — results appended to {RESULTS_PATH}")
-    return 0
+    return run_cycles(ideas, num_variants=args.variants, dry_run=args.dry_run)
 
 
 # --------- 2026-12-01 FULL AUTOPOIESIS (user word: "full germline autonomy")
