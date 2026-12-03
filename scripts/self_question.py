@@ -85,6 +85,14 @@ def main():
     log(f"seed_query_log rc={r.returncode} ({time.time()-t0:.0f}s): {' | '.join(tail)}")
     if r.returncode != 0:
         log(f"stderr tail: {(r.stderr or '')[-300:]}")
+    # Soft-unknown wrapper: treat non-zero exit or empty stdout as a recoverable unknown
+    # so the systemd service never enters failed state.
+    if r.returncode != 0 or not r.stdout.strip():
+        stderr_line = ""
+        if r.stderr:
+            stderr_lines = r.stderr.strip().splitlines()
+            stderr_line = stderr_lines[-1] if stderr_lines else ""
+        log(f"SOFT_UNKNOWN: seed_query_log failed (rc={r.returncode}, empty stdout={not bool(r.stdout.strip())}): {stderr_line}")
 
     log("Self-questioning cycle complete")
 
