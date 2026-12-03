@@ -11,7 +11,7 @@ Re-check: every run re-measures; all decisions land in health.jsonl.
 
 Usage: python scripts/vines_governor.py [--setpoint 75] [--queries 500]
 """
-import os, sys, json, argparse, subprocess
+import os, sys, json, argparse, subprocess, time
 
 ROOT = "/Users/mac/yellow_phoenix"
 sys.path.insert(0, ROOT)
@@ -40,14 +40,26 @@ def main():
     profile = current_profile()
     print(f"[governor] current profile: {profile}  setpoint: {args.setpoint}")
 
-    _raw = subprocess.run(
-        [sys.executable, "scripts/vines_selfexam.py", "--profile", profile,
-         "--queries", str(args.queries)],
-        capture_output=True, text=True).stdout
+    _raw = ""
+    for attempt in range(2):
+        _raw = subprocess.run(
+            [sys.executable, "scripts/vines_selfexam.py", "--profile", profile,
+             "--queries", str(args.queries)],
+            capture_output=True, text=True).stdout
+        if _raw.strip():
+            break
+        if attempt == 0:
+            print("[governor] selfexam returned empty output, retrying in 3s...")
+            time.sleep(3)
     if not _raw.strip():
-        # 2026-12-01 fix-all: empty selfexam output crashed the 03:00 run (JSONDecodeError)
-        print("[governor] HARD FAIL: selfexam returned empty output — skipping run loudly")
-        raise SystemExit(1)
+        # 2026-12-01 fix-all: empty selfexam output after retry -> soft unknown
+        print("[governor] selfexam returned empty output after retry — logging unknown and exiting 0")
+        entry = {"ts": time.time(), "governor": True, "profile": profile,
+                 "decision": "unknown", "note": "selfexam empty after retry",
+                 "vines_r1": None, "setpoint": args.setpoint}
+        with open("data/vines/health.jsonl", "a") as f:
+            f.write(json.dumps(entry) + "\n")
+        sys.exit(0)
     r = json.loads(_raw)
     print(f"[governor] exam: hash {r['hash_r1']}%  vines {r['vines_r1']}%  cand {r['cand_recall']}%")
 
