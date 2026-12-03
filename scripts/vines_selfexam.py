@@ -8,7 +8,8 @@ the float oracle at production scale, appends to the health ledger
 import os, sys, json, time, argparse
 import numpy as np
 
-ROOT = "/Users/mac/yellow_phoenix"
+import os as _os
+ROOT = _os.environ.get("YP_ROOT") or _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 K = 200

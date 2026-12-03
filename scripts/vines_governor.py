@@ -13,7 +13,8 @@ Usage: python scripts/vines_governor.py [--setpoint 75] [--queries 500]
 """
 import os, sys, json, argparse, subprocess, time
 
-ROOT = "/Users/mac/yellow_phoenix"
+import os as _os
+ROOT = _os.environ.get("YP_ROOT") or _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
