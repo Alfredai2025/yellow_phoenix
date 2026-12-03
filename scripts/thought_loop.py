@@ -593,7 +593,11 @@ def _open_work(st, outcome):
         probs = json.load(open(SD_JSON)).get("problems", [])[:3]
         att = st.get("agenda_attempted", {})
         now = time.time()
-        pending = [p for p in probs if now - float(att.get(_prob_key(p), 0)) > 86400]
+        # fluid-remind 2026-12-03: work orders re-mind after 45 min (unresolved
+        # homework re-arms the fast lane); other problems keep the 24h cooldown.
+        _REARM_WO = int(os.environ.get("THOUGHT_REARM_WORK_ORDER_SEC", "2700"))
+        pending = [p for p in probs if now - float(att.get(_prob_key(p), 0))
+                   > (_REARM_WO if p.get("kind") == "work_order" else 86400)]
         if pending:
             reasons.append(f"agenda:{len(pending)}")
     except Exception:
