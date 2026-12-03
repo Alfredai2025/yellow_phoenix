@@ -164,6 +164,29 @@ def main():
     except Exception:
         pass  # orphan stays dormant until its data feeds exist — no harm
 
+    # 7) operator work orders (2026-12-03, user word 'Both'): diagnosed fixes
+    #    handed to the brain. Full evidence: data/diagnosis_wiring_health_20261203.md
+    problems.append({
+        "kind": "work_order",
+        "what": ("F2: vacuous repair loop — expire/decay the self-reinforcing "
+                 "*->wiring_health causal edges (score 1.00) that fire restart_bridge "
+                 "every cycle, and pass the finding's target (yp_bridge) through so "
+                 "REGISTRY.reset hits a real breaker instead of a no-op"),
+        "count_7d": None,
+        "hint": ("files: yp_autonomic/immune/predictive_preemption.py + decision/agent "
+                 "target plumbing; evidence: data/diagnosis_wiring_health_20261203.md (RC2)"),
+    })
+    problems.append({
+        "kind": "work_order",
+        "what": ("F3: court rate-limiter timestamp mismatch — can_execute compares "
+                 "datetime.now().isoformat() ('T' separator) against sqlite "
+                 "CURRENT_TIMESTAMP (space separator), so the 10/hour repair window "
+                 "undercounts (78 successes seen in one hour)"),
+        "count_7d": None,
+        "hint": ("files: yp_autonomic/cortex/court.py + memory.py; evidence: "
+                 "data/diagnosis_wiring_health_20261203.md (RC3)"),
+    })
+
     problems.sort(key=lambda p: -(p["count_7d"] or 10 ** 6))
     doc = {"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "problems": problems}
