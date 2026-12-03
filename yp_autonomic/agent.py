@@ -739,13 +739,35 @@ class AutonomicAgent:
                 from yp_autonomic.cortex.event_sensor import EventDrivenSensor
                 from yp_autonomic.cortex.sandbox import SelfModificationSandbox
                 if not hasattr(self, '_event_sensor'):
-                    self._event_sensor = EventDrivenSensor(watch_paths=["/Users/mac/yellow_phoenix/data", "/Users/mac/yellow_phoenix/logs"])
+                    # fluid-6: BASE_DIR-relative (was hardcoded Mac paths —
+                    # worked on the server only via the /Users/mac symlink)
+                    self._event_sensor = EventDrivenSensor(watch_paths=[str(BASE_DIR / "data"), str(BASE_DIR / "logs")])
                 if not hasattr(self, '_sandbox'):
                     self._sandbox = SelfModificationSandbox(allowed_modules=["yp_autonomic.sensors", "yp_autonomic.cortex"])
 
                 events = self._event_sensor.poll()
                 for evt in events:
                     if evt.get("type") == "file_change" and evt.get("path", "").endswith(".py"):
+                        # fluid-6 (2026-12-03): Phase-5 events reach the cortex —
+                        # routed through the SAME decide pipeline as every sensor
+                        # (was print-only). .py changes only: data/ and logs/
+                        # churn constantly; patches are the signal, so this
+                        # nerve is quiet by design. A routing failure is logged
+                        # once and must never break the main breath.
+                        try:
+                            self._on_sensor_event("filesystem_watch", {
+                                "severity": "LOW",
+                                "category": "filesystem",
+                                "type": "file_change",
+                                "message": f"file_change: {evt.get('path')}",
+                                "target": evt.get("path"),
+                                "auto_fixable": False,
+                                "via": "cortex_event_sensor",
+                            })
+                        except Exception as route_err:
+                            if not getattr(self, "_phase5_route_err_logged", False):
+                                self._phase5_route_err_logged = True
+                                logger.warning(f"[EVENT] Phase-5 routing failed (logged once): {route_err}")
                         # Sandbox-safe: only allow sensor/cortex patches
                         result = self._sandbox.evaluate(evt)
                         if result.get("approved"):
