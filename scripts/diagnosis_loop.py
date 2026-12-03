@@ -18,9 +18,10 @@ its 6h timer — it regenerates on CHANGE:
       (the old cadence survives as the floor).
   PACE: a regeneration -> fast gap YP_DIAG_FAST_GAP_S (default 50s);
     nothing owed -> backoff 60/120/300 -> YP_DIAG_IDLE_MAX_S (default 900).
-  GUARDS (every beat): wrap2-orch active -> idle (quiet box for scoring;
-    probe failure fails closed); load1 > YP_FLUID_LOAD_CAP (default 10) ->
-    idle. STOP file /root/yellow_phoenix/STOP_FLUID parks the loop (work stops; the process waits and resumes when it clears — Restart=always would flap on exit).
+  GUARDS (every beat): wrap2 scoring window OPEN (wrap2-orch armed AND
+    yp-autopoiesis stopped — fluid-4 refinement; the build phase runs
+    normally) -> idle; probe failure fails closed; load1 >
+    YP_FLUID_LOAD_CAP (default 10) -> idle. STOP file /root/yellow_phoenix/STOP_FLUID parks the loop (work stops; the process waits and resumes when it clears — Restart=always would flap on exit).
 
 Regeneration runs self_diagnosis.py as a subprocess (isolated; the 1.6s
 aggregation never blocks the watch). The 6h yp-diagnosis.timer stays
@@ -94,19 +95,28 @@ def _load1():
         return 0.0
 
 
-def _wrap2_active():
-    """wrap2* scoring window guard — probe failure fails CLOSED (idle)."""
+def _scoring_window_active():
+    """wrap2* scoring-window guard (fluid-4, 2026-12-03 refinement): the
+    window is OPEN only when the orchestrator is armed AND the organism is
+    stopped — wrap2-orch stops the yp services when scoring truly begins.
+    Orch active + yp-autopoiesis active = build phase -> loops run normally
+    (the load1 cap stays as the contention guard). Probe failure fails
+    CLOSED (idle): quiet is the safe side when we cannot tell."""
     try:
         r = subprocess.run(["systemctl", "is-active", "wrap2-orch"],
                            capture_output=True, text=True, timeout=10)
-        return (r.stdout or "").strip() in ("active", "activating", "reloading")
+        if (r.stdout or "").strip() not in ("active", "activating", "reloading"):
+            return False
+        r2 = subprocess.run(["systemctl", "is-active", "yp-autopoiesis"],
+                            capture_output=True, text=True, timeout=10)
+        return (r2.stdout or "").strip() not in ("active", "activating")
     except Exception:
         return True
 
 
 def _guard_reason():
-    if _wrap2_active():
-        return "wrap2-orch active — quiet box for the scoring window"
+    if _scoring_window_active():
+        return "wrap2 scoring window OPEN (orch armed + organism stopped)"
     load = _load1()
     if load > LOAD_CAP:
         return f"load1={load:.1f} > cap {LOAD_CAP}"
@@ -195,7 +205,7 @@ def _interruptible_sleep(delay, st, full=True):
             return "elapsed"
         if os.path.exists(STOP):
             return "stop"
-        if _wrap2_active() != st.get("last_wrap2"):
+        if _scoring_window_active() != st.get("last_window"):
             return "event"
         if full:
             failed = _failed_units()
@@ -212,11 +222,11 @@ def _interruptible_sleep(delay, st, full=True):
 def main():
     st = {"idle_streak": 0, "last_regen": 0.0, "regen_rowid": _actions_rowid(),
           "last_failed": _failed_units(), "last_soak": _sig(SOAK),
-          "last_wrap2": _wrap2_active()}
+          "last_window": _scoring_window_active()}
     if "--probe" in sys.argv:
         print(f"probe: failed_units={sorted(st['last_failed'] or [])} "
               f"rowid={st['regen_rowid']} mirror_exists={OUT.exists()} "
-              f"wrap2_active={st['last_wrap2']} load1={_load1():.2f} "
+              f"window_open={st['last_window']} load1={_load1():.2f} "
               f"guard={_guard_reason()!r} stop={os.path.exists(STOP)}")
         return
     say(f"=== DIAGNOSIS LOOP ARMED (fluid-2) — regen on change, ledger min-gap "
@@ -234,12 +244,12 @@ def main():
         if guard:
             st["idle_streak"] = 0
             say(f"pace=guarded next={GUARD_RECHECK}s reason={guard}")
-            st["last_wrap2"] = _wrap2_active()
+            st["last_window"] = _scoring_window_active()
             if _interruptible_sleep(GUARD_RECHECK, st, full=False) == "event":
                 say("pace=wake — state changed during guard sleep")
             continue
         regenerated = one_beat(st)
-        st["last_wrap2"] = _wrap2_active()
+        st["last_window"] = _scoring_window_active()
         pace, delay, why = decide_pace(st, regenerated)
         say(f"pace={pace} next={int(delay)}s {why}")
         if _interruptible_sleep(delay, st) == "event":

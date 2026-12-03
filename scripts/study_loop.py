@@ -28,9 +28,10 @@ nothing owed -> backoff 60/120/300 -> YP_STUDY_IDLE_MAX_S (default 900).
 Budget pacing from llm_consult's own ledger (the organs' LLM ceilings stay
 the hard stop; this only paces): >=60% of the day cap -> steady (>=180s);
 >=85% -> slow (idle-max); at cap -> idle until the UTC reset.
-Guards (every beat): wrap2-orch active -> idle (quiet box for the scoring
-window; probe failure fails closed); load1 > YP_FLUID_LOAD_CAP (default 10)
--> idle; no NEW starts while guarded (runs already in flight finish — the
+Guards (every beat): wrap2 scoring window OPEN (wrap2-orch armed AND
+yp-autopoiesis stopped — fluid-4 refinement; the build phase runs normally)
+-> idle (quiet box for scoring; probe failure fails closed); load1 >
+YP_FLUID_LOAD_CAP (default 10) -> idle; no NEW starts while guarded (runs already in flight finish — the
 wrap2 orchestrator's own heavy-job wait handles the window). STOP file
 /root/yellow_phoenix/STOP_FLUID parks the loop (work stops; the process waits and resumes when it clears — Restart=always would flap on exit).
 """
@@ -118,12 +119,21 @@ def _load1():
         return 0.0
 
 
-def _wrap2_active():
-    """wrap2* scoring window guard — probe failure fails CLOSED (idle)."""
+def _scoring_window_active():
+    """wrap2* scoring-window guard (fluid-4, 2026-12-03 refinement): the
+    window is OPEN only when the orchestrator is armed AND the organism is
+    stopped — wrap2-orch stops the yp services when scoring truly begins.
+    Orch active + yp-autopoiesis active = build phase -> loops run normally
+    (the load1 cap stays as the contention guard). Probe failure fails
+    CLOSED (idle): quiet is the safe side when we cannot tell."""
     try:
         r = subprocess.run(["systemctl", "is-active", "wrap2-orch"],
                            capture_output=True, text=True, timeout=10)
-        return (r.stdout or "").strip() in ("active", "activating", "reloading")
+        if (r.stdout or "").strip() not in ("active", "activating", "reloading"):
+            return False
+        r2 = subprocess.run(["systemctl", "is-active", "yp-autopoiesis"],
+                            capture_output=True, text=True, timeout=10)
+        return (r2.stdout or "").strip() not in ("active", "activating")
     except Exception:
         return True
 
@@ -140,8 +150,8 @@ def _budget_frac():
 
 
 def _guard_reason():
-    if _wrap2_active():
-        return "wrap2-orch active — quiet box for the scoring window"
+    if _scoring_window_active():
+        return "wrap2 scoring window OPEN (orch armed + organism stopped)"
     load = _load1()
     if load > LOAD_CAP:
         return f"load1={load:.1f} > cap {LOAD_CAP}"
@@ -265,7 +275,7 @@ def _interruptible_sleep(delay, st, full=True):
             return "elapsed"
         if os.path.exists(STOP):
             return "stop"
-        if _wrap2_active() != st.get("last_wrap2"):
+        if _scoring_window_active() != st.get("last_window"):
             return "event"
         if full:
             if _sig(GOALS) != st.get("last_cg_sig"):
@@ -278,7 +288,7 @@ def _interruptible_sleep(delay, st, full=True):
 
 
 def _refresh(st):
-    st["last_wrap2"] = _wrap2_active()
+    st["last_window"] = _scoring_window_active()
     st["last_cg_sig"] = _sig(GOALS)
     st["last_exp_pending"] = _exp_pending()
 
@@ -295,7 +305,7 @@ def main():
         print(f"probe: exp_pending={st['last_exp_pending']} "
               f"debts={[f'{o}:{w}' for o, w in debts]} "
               f"budget={_budget_frac() * 100:.0f}% "
-              f"wrap2_active={st['last_wrap2']} load1={_load1():.2f} "
+              f"window_open={st['last_window']} load1={_load1():.2f} "
               f"guard={_guard_reason()!r} stop={os.path.exists(STOP)}")
         return
     say(f"=== STUDY LOOP ARMED (fluid-3) — debt-driven selfq/learnings/experiments, "

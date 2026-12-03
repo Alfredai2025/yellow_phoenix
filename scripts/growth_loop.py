@@ -17,9 +17,11 @@ cal-8 adaptive pattern (scripts/thought_loop.py — same pace semantics):
   EVENT WAKE: every sleep breathes in <=15s polls — STOP file, drawer
     pending-count/mtime change, wrap2-orch state flip cut the sleep short.
   GUARDS (checked every beat, before any cycle):
-    - wrap2* scoring window: `systemctl is-active wrap2-orch` active ->
-      idle (the evening scoring needs a quiet box; probe failure fails
-      CLOSED — quiet is safe);
+    - wrap2* scoring window (fluid-4 refinement): idle only while
+      wrap2-orch is armed AND yp-autopoiesis is stopped (the orchestrator
+      stops the yp services when scoring truly opens); orch active +
+      organism active = build phase -> run normally. Probe failure fails
+      CLOSED — quiet is safe;
     - load1 > YP_FLUID_LOAD_CAP (default 10) -> idle;
     - yp-growth.service (the timer fallback batch) mid-run -> skip the beat
       (growth_cycle's flock is the hard mutex; this is the soft check).
@@ -94,13 +96,21 @@ def _load1():
         return 0.0
 
 
-def _wrap2_active():
-    """wrap2* scoring window guard. Probe failure fails CLOSED (treat as
-    active -> idle): quiet is the safe side while a conviction build runs."""
+def _scoring_window_active():
+    """wrap2* scoring-window guard (fluid-4, 2026-12-03 refinement): the
+    window is OPEN only when the orchestrator is armed AND the organism is
+    stopped — wrap2-orch stops the yp services when scoring truly begins.
+    Orch active + yp-autopoiesis active = build phase -> loops run normally
+    (the load1 cap stays as the contention guard). Probe failure fails
+    CLOSED (idle): quiet is the safe side when we cannot tell."""
     try:
         r = subprocess.run(["systemctl", "is-active", "wrap2-orch"],
                            capture_output=True, text=True, timeout=10)
-        return (r.stdout or "").strip() in ("active", "activating", "reloading")
+        if (r.stdout or "").strip() not in ("active", "activating", "reloading"):
+            return False
+        r2 = subprocess.run(["systemctl", "is-active", "yp-autopoiesis"],
+                            capture_output=True, text=True, timeout=10)
+        return (r2.stdout or "").strip() not in ("active", "activating")
     except Exception:
         return True
 
@@ -116,8 +126,8 @@ def _timer_batch_active():
 
 
 def _guard_reason():
-    if _wrap2_active():
-        return "wrap2-orch active — quiet box for the scoring window"
+    if _scoring_window_active():
+        return "wrap2 scoring window OPEN (orch armed + organism stopped)"
     load = _load1()
     if load > LOAD_CAP:
         return f"load1={load:.1f} > cap {LOAD_CAP}"
@@ -131,7 +141,7 @@ def _guard_reason():
 def _refresh_sigs(st):
     st["last_drawer_sig"] = _drawer_sig()
     st["last_distinct"] = _drawer_distinct()
-    st["last_wrap2"] = _wrap2_active()
+    st["last_window"] = _scoring_window_active()
 
 
 def decide_pace(st, ran_cycle):
@@ -158,7 +168,7 @@ def _interruptible_sleep(delay, st):
             return "stop"
         if (_drawer_sig() != st.get("last_drawer_sig")
                 or _drawer_distinct() != st.get("last_distinct")
-                or _wrap2_active() != st.get("last_wrap2")):
+                or _scoring_window_active() != st.get("last_window")):
             return "event"
         time.sleep(min(BREATH, remaining))
 
@@ -188,7 +198,7 @@ def main():
     if "--probe" in sys.argv:
         _refresh_sigs(st)
         print(f"probe: distinct_pending={st['last_distinct']} "
-              f"wrap2_active={st['last_wrap2']} load1={_load1():.2f} "
+              f"window_open={st['last_window']} load1={_load1():.2f} "
               f"timer_batch={_timer_batch_active()} "
               f"guard={_guard_reason()!r} stop={os.path.exists(STOP)}")
         return
