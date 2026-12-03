@@ -30,6 +30,7 @@ import os
 import sqlite3
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -225,9 +226,19 @@ def run_idea(idea, engine, evaluator, testbed, num_variants):
     # cal-4: LLM-designed variants alongside the regex alphabet
     variants.extend(_llm_variants(idea, original, rel_path, seen))
 
-    # Test each variant (scoring deferred until baseline sample 2 is in)
-    runs = [(v, testbed.run_variant(v["id"], v["code"], rel_path))
-            for v in variants]
+    # Test each variant concurrently (cal-5, 2026-12-03): the sims are
+    # subprocess-bound (copy + py_compile + import child), so 4 workers
+    # overlap them; per-variant isolation is unchanged — every run_variant
+    # owns its tempdir copy and child process. Scoring stays sequential
+    # after baseline sample 2.
+    if variants:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            results = list(ex.map(
+                lambda v: testbed.run_variant(v["id"], v["code"], rel_path),
+                variants))
+    else:
+        results = []
+    runs = list(zip(variants, results))
 
     # Baseline sample 2 (warm) — the evaluator keeps the min of the samples
     base2 = testbed.run_variant("baseline_post", original, rel_path)
