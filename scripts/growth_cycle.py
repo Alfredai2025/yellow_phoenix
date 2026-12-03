@@ -5,7 +5,9 @@ Ported 2026-12-01 (user word: "port the growth stack"). One cycle:
 
   1. pick 1-2 pending proposals from data/mutation_proposals.db (READ-ONLY —
      this loop never writes the organism's drawer) or take an ad-hoc --idea;
-  2. MutationEngine generates safe variants of the proposal's target file;
+  2. MutationEngine generates safe variants of the proposal's target file,
+     and (cal-4, 2026-12-03) the brain designs 2 more via llm_consult's
+     mutation_design path — same testbed+sandbox gates for every variant;
   3. SandboxTestbed (yp_autonomic/evolution/testbed.py — the server-native
      replacement for FrankenClaw's colima container simulator) runs each
      variant through sandbox-copy + syntax + import gates;
@@ -24,6 +26,7 @@ P27: loud failures (banner + nonzero exit), artifact verified after write.
 import argparse
 import hashlib
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -93,6 +96,99 @@ def pick_proposals(limit: int):
     ]
 
 
+# --------- 2026-12-03 (cal-4): LLM-designed variants ----------------------
+# The regex mutation alphabet is exhausted (parameter/algorithm/concurrency/
+# caching tweaks only). The brain's mutation_design path (llm_consult) is the
+# designer that produced every real brain promotion — request LLM variants
+# ALONGSIDE the regex ones. Its gates are respected, never bypassed: the
+# privacy gate + token ceilings live inside consult(); on failure or cap-out
+# we proceed regex-only and log. Budget courtesy: growth stops requesting
+# LLM variants once the day's spend passes YP_GROWTH_LLM_SHARE (default 35%)
+# of the shared daily cap, so the thought loop's brain keeps headroom.
+GROWTH_LLM_SHARE = float(os.environ.get("YP_GROWTH_LLM_SHARE", "0.35"))
+GROWTH_LLM_VARIANTS = int(os.environ.get("YP_GROWTH_LLM_VARIANTS", "2"))
+
+
+def _llm_budget_ok():
+    try:
+        from yp_autonomic import llm_consult as lc
+        return lc._day_tokens() < lc.DAILY_TOKEN_CAP * GROWTH_LLM_SHARE
+    except Exception:
+        return False  # cannot account -> no discretionary spend
+
+
+def _llm_variants(idea, original, rel_path, seen, want=GROWTH_LLM_VARIANTS):
+    """Request LLM-designed variants via the existing mutation_design path.
+    Variants pass the SAME downstream gates as any variant (testbed, fitness,
+    sandbox); here we add the public-surface preservation check (the same
+    contract thought_loop enforces)."""
+    out = []
+    if want <= 0:
+        return out
+    if not _llm_budget_ok():
+        banner(f"LLM variants skipped — growth share ({GROWTH_LLM_SHARE}) of "
+               "the daily token budget already spent; regex-only this cycle")
+        return out
+    try:
+        from thought_loop import _surface  # sibling script — single source
+        from yp_autonomic.llm_consult import consult
+    except Exception as e:
+        banner(f"LLM variants unavailable (import failed: {e}) — regex-only")
+        return out
+    orig_names = _surface(original)
+    for i in range(1, want + 1):
+        steering = ("realize the proposal with the smallest high-leverage change"
+                    if i == 1 else
+                    "realize the proposal with a DIFFERENT mechanism than an "
+                    "obvious parameter tweak (structure, caching, early-exit, "
+                    "algorithm choice — your pick)")
+        payload = (
+            f"MUTATION PROPOSAL {idea['id']}-llm{i}\n"
+            f"target file: {rel_path}\n"
+            f"mutation_type: llm_design\n"
+            f"risk_score: {idea.get('risk_score')}\n"
+            f"description: {idea['description']}\n"
+            f"rationale: growth-cycle LLM variant {i} of {want} — {steering}.\n\n"
+            f"CURRENT CONTENT of {rel_path}:\n{original}\n\n"
+            f"REQUIRED: your output must still define ALL of these existing "
+            f"top-level names: {sorted(orig_names) if orig_names else []} — "
+            "other modules import them.\n"
+            "Output the complete new content of the file with the smallest "
+            "safe change that realizes this proposal."
+        )
+        try:
+            text = consult("mutation_design", payload)
+        except SystemExit as e:  # token ceiling — loud inside llm_consult
+            banner(f"LLM variant {i}: brain ceiling reached ({e}) — regex-only")
+            break
+        except Exception as e:
+            banner(f"LLM variant {i} failed ({str(e)[:120]}) — continuing")
+            continue
+        if text.strip().startswith("CANNOT_REALIZE"):
+            banner(f"LLM variant {i}: brain declined honestly (CANNOT_REALIZE)")
+            continue
+        t = text.strip()
+        if t.startswith("```"):
+            t = t.split("\n", 1)[1].rsplit("```", 1)[0]
+        if not t.endswith("\n"):
+            t += "\n"
+        new_names = _surface(t)
+        if orig_names and new_names is not None and not orig_names <= new_names:
+            banner(f"LLM variant {i}: public surface not preserved "
+                   f"(missing {sorted(orig_names - new_names)[:4]}) — dropped")
+            continue
+        h = hashlib.sha1(t.encode()).hexdigest()[:10]
+        if h in seen or t == original:
+            continue
+        seen.add(h)
+        out.append({"id": f"llm{i}-{h}", "code": t,
+                    "mutation_type": "llm_design",
+                    "description": f"LLM-designed variant {i}: {steering[:60]}",
+                    "hash": h})
+        banner(f"LLM variant {i} designed ({h}, {len(t)} chars)")
+    return out
+
+
 def run_idea(idea, engine, evaluator, testbed, num_variants):
     """Mutation -> testbed -> fitness for one idea. Returns the cycle record."""
     rel_path = idea["target"]
@@ -125,6 +221,9 @@ def run_idea(idea, engine, evaluator, testbed, num_variants):
             seen.add(h)
             v["hash"] = h
             variants.append(v)
+
+    # cal-4: LLM-designed variants alongside the regex alphabet
+    variants.extend(_llm_variants(idea, original, rel_path, seen))
 
     # Test each variant (scoring deferred until baseline sample 2 is in)
     runs = [(v, testbed.run_variant(v["id"], v["code"], rel_path))
