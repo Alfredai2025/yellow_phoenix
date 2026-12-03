@@ -7,6 +7,7 @@ YPEngine.search → inner diary) behind the standing gates:
   2. DISK GATE: abort if free space < 15GB
 Logs honestly to logs/self_question.log. Never crashes the bird.
 """
+import json
 import subprocess
 import sys
 import time
@@ -17,6 +18,9 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 LOG = BASE / "logs" / "self_question.log"
 DISK_FLOOR_GB = 15
+RATE_LIMIT_CAP = 50
+RATE_LIMIT_WINDOW_DAYS = 7
+RATE_LIMIT_FILE = BASE / "logs" / "self_question_rate.json"
 
 
 def log(msg):
@@ -35,8 +39,29 @@ def lid_closed() -> bool:
         return False  # sensor failure = assume open, don't block
 
 
+def check_rate_limit() -> bool:
+    """Return True if the rate limit has been exceeded (should suppress the proposal)."""
+    try:
+        with open(RATE_LIMIT_FILE, "r") as f:
+            data = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        data = []
+    cutoff = datetime.now().timestamp() - RATE_LIMIT_WINDOW_DAYS * 86400
+    recent = [ts for ts in data if ts > cutoff]
+    recent.append(datetime.now().timestamp())
+    with open(RATE_LIMIT_FILE, "w") as f:
+        json.dump(recent, f)
+    if len(recent) > RATE_LIMIT_CAP:
+        log(f"rate-limited: {len(recent)} proposals/7d, immune refusals dominate")
+        return True
+    return False
+
+
 def main():
     log("Self-questioning cycle start")
+
+    if check_rate_limit():
+        return
 
     if lid_closed():
         log("LID CLOSED — thermal gate, cycle skipped")
