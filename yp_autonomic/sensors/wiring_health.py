@@ -74,9 +74,14 @@ class WiringHealthSensor(Sensor):
 
             if ping_spec:
                 try:
-                    mod_path, func_name = ping_spec.rsplit(".", 1)
-                    mod = importlib.import_module(mod_path)
-                    fn = getattr(mod, func_name)
+                    # F1 2026-12-03: spec is module.Class.method — import the
+                    # root module, then walk attributes (was rsplit -> bogus
+                    # submodule import -> permanent false failure since Aug)
+                    parts = ping_spec.split(".")
+                    mod = importlib.import_module(parts[0])
+                    fn = mod
+                    for attr in parts[1:]:
+                        fn = getattr(fn, attr)
                     fn()  # cheap ping
                     ok = True
                 except AttributeError:
