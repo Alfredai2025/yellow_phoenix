@@ -138,7 +138,7 @@ class ResourcePressureSensor(Sensor):
             # Use top for 1-second sample (macOS compatible)
             result = subprocess.run(
                 ["top", "-l", "2", "-n", "0", "-s", "1"],
-                capture_output=True, text=True, timeout=5
+                capture_output=True, text=True, timeout=2
             )
             lines = result.stdout.splitlines()
             for line in lines:
@@ -177,7 +177,7 @@ class ResourcePressureSensor(Sensor):
         try:
             result = subprocess.run(
                 ["vm_stat"],
-                capture_output=True, text=True, timeout=5
+                capture_output=True, text=True, timeout=2
             )
             lines = result.stdout.splitlines()
             page_size = 4096  # macOS default
@@ -230,7 +230,7 @@ class ResourcePressureSensor(Sensor):
         try:
             result = subprocess.run(
                 ["df", "-h", str(BASE_DIR)],
-                capture_output=True, text=True, timeout=5
+                capture_output=True, text=True, timeout=2
             )
             lines = result.stdout.strip().splitlines()
             if len(lines) >= 2:
@@ -270,7 +270,7 @@ class ResourcePressureSensor(Sensor):
         try:
             result = subprocess.run(
                 ["ps", "-o", "rss=", "-p", str(os.getpid())],
-                capture_output=True, text=True, timeout=2
+                capture_output=True, text=True, timeout=0
             )
             rss_kb = int(result.stdout.strip())
             rss_mb = rss_kb / 1024
