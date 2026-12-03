@@ -147,15 +147,18 @@ def init_db():
 class CircuitBreaker:
     def can_execute(self, action_type: str, target: str) -> Tuple[bool, str]:
         with _lock, _get_conn() as conn:
-            one_min_ago = (datetime.now() - timedelta(minutes=1)).isoformat()
+            # fluid-0 2026-12-03: SQLite-side cutoffs — actions.timestamp is
+            # CURRENT_TIMESTAMP (space sep); Python isoformat ('T') made every row
+            # sort below the cutoff -> breaker never tripped (scan-verified).
             c1m = conn.execute(
-                "SELECT COUNT(*) FROM actions WHERE action_type = ? AND target = ? AND timestamp > ?",
-                (action_type, target, one_min_ago)
+                "SELECT COUNT(*) FROM actions WHERE action_type = ? AND target = ? "
+                "AND timestamp > datetime('now', '-1 minute')",
+                (action_type, target)
             ).fetchone()[0]
-            one_hour_ago = (datetime.now() - timedelta(hours=1)).isoformat()
             c1h = conn.execute(
-                "SELECT COUNT(*) FROM actions WHERE action_type = ? AND target = ? AND timestamp > ?",
-                (action_type, target, one_hour_ago)
+                "SELECT COUNT(*) FROM actions WHERE action_type = ? AND target = ? "
+                "AND timestamp > datetime('now', '-1 hour')",
+                (action_type, target)
             ).fetchone()[0]
         if c1m >= CIRCUIT_BREAKER_1M:
             return False, f"Circuit: {action_type}/{target} exceeded {CIRCUIT_BREAKER_1M}/min"
