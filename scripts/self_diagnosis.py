@@ -8,6 +8,11 @@ Aggregates its own chronic failure patterns into data/self_diagnosis.json:
   - immune-system load (vetoes/circuit-breaks = sensors crying wolf)
 Ranked by frequency. The brain's idea prompt reads this as PRIORITY fuel;
 the autopoiesis report shows it. The organism diagnoses; the organism cures.
+
+fluid-2 (2026-12-03): the json is written ONLY when the problems content
+actually changed (scripts/diagnosis_loop.py regenerates on every ledger
+change; a no-op rewrite would bump the mtime the brain edge-triggers on).
+Check-freshness lives in data/self_diagnosis_lastcheck.json.
 """
 import json
 import os
@@ -216,10 +221,25 @@ def main():
     problems.sort(key=lambda p: -(p["count_7d"] or 10 ** 6))
     doc = {"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "problems": problems}
-    tmp = OUT.with_suffix(".tmp")
-    tmp.write_text(json.dumps(doc, indent=1))
-    os.replace(tmp, OUT)
-    print(f"self-diagnosis: {len(problems)} chronic problems -> {OUT}")
+    # fluid-2 (2026-12-03): write-if-changed. The brain edge-triggers on the
+    # json's (mtime,size) sig; an unchanged mirror must not wake it.
+    changed = True
+    try:
+        changed = json.load(open(OUT)).get("problems") != problems
+    except Exception:
+        changed = True
+    if changed:
+        tmp = OUT.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, indent=1))
+        os.replace(tmp, OUT)
+    try:
+        (BASE / "data" / "self_diagnosis_lastcheck.json").write_text(json.dumps(
+            {"checked": doc["generated"], "changed": changed,
+             "problems": len(problems)}))
+    except Exception:
+        pass
+    print(f"self-diagnosis: {len(problems)} chronic problems -> {OUT}"
+          + ("" if changed else " (unchanged — json kept)"))
     for p in problems[:5]:
         print(f"  [{p['kind']}] {p['what']} (x{p['count_7d']})")
 
