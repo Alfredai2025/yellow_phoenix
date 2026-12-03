@@ -20,7 +20,7 @@ its 6h timer — it regenerates on CHANGE:
     nothing owed -> backoff 60/120/300 -> YP_DIAG_IDLE_MAX_S (default 900).
   GUARDS (every beat): wrap2-orch active -> idle (quiet box for scoring;
     probe failure fails closed); load1 > YP_FLUID_LOAD_CAP (default 10) ->
-    idle. STOP file /root/yellow_phoenix/STOP_FLUID halts the loop.
+    idle. STOP file /root/yellow_phoenix/STOP_FLUID parks the loop (work stops; the process waits and resumes when it clears — Restart=always would flap on exit).
 
 Regeneration runs self_diagnosis.py as a subprocess (isolated; the 1.6s
 aggregation never blocks the watch). The 6h yp-diagnosis.timer stays
@@ -224,8 +224,12 @@ def main():
         f"wrap2-guard on, stop file {STOP} ===")
     while True:
         if os.path.exists(STOP):
-            say("STOP_FLUID present — halting")
-            return
+            say("STOP_FLUID present — parked (no work until it clears)")
+            while os.path.exists(STOP):
+                time.sleep(15)
+            say("STOP_FLUID cleared — resuming")
+            st["idle_streak"] = 0
+            continue
         guard = _guard_reason()
         if guard:
             st["idle_streak"] = 0

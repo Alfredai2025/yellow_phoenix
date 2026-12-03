@@ -32,7 +32,7 @@ Guards (every beat): wrap2-orch active -> idle (quiet box for the scoring
 window; probe failure fails closed); load1 > YP_FLUID_LOAD_CAP (default 10)
 -> idle; no NEW starts while guarded (runs already in flight finish — the
 wrap2 orchestrator's own heavy-job wait handles the window). STOP file
-/root/yellow_phoenix/STOP_FLUID halts the loop.
+/root/yellow_phoenix/STOP_FLUID parks the loop (work stops; the process waits and resumes when it clears — Restart=always would flap on exit).
 """
 import os
 import sqlite3
@@ -304,8 +304,12 @@ def main():
         f"load cap {LOAD_CAP}, wrap2-guard on, stop file {STOP} ===")
     while True:
         if os.path.exists(STOP):
-            say("STOP_FLUID present — halting")
-            return
+            say("STOP_FLUID present — parked (no work until it clears)")
+            while os.path.exists(STOP):
+                time.sleep(15)
+            say("STOP_FLUID cleared — resuming")
+            st["idle_streak"] = 0
+            continue
         guard = _guard_reason()
         if guard:
             st["idle_streak"] = 0

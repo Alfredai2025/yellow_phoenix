@@ -27,8 +27,8 @@ cal-8 adaptive pattern (scripts/thought_loop.py — same pace semantics):
     paces LLM variant design inside every cycle; this loop adds no spend
     path of its own.
 
-STOP file: /root/yellow_phoenix/STOP_FLUID halts the loop at the next
-breath (shared with the diagnosis/study loops).
+STOP file: /root/yellow_phoenix/STOP_FLUID parks the loop at the next
+breath; the process waits and resumes when it clears (shared with the diagnosis/study loops).
 
 The yp-growth.timer stays ENABLED as fallback while the loop proves itself;
 disabling it is the user's word only.
@@ -197,8 +197,12 @@ def main():
     _refresh_sigs(st)
     while True:
         if os.path.exists(STOP):
-            say("STOP_FLUID present — halting")
-            return
+            say("STOP_FLUID present — parked (no work until it clears)")
+            while os.path.exists(STOP):
+                time.sleep(15)
+            say("STOP_FLUID cleared — resuming")
+            st["idle_streak"] = 0
+            continue
         guard = _guard_reason()
         if guard:
             st["idle_streak"] = 0  # guarded is not backoff — recheck on a fixed cadence
