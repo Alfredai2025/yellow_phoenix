@@ -111,17 +111,81 @@ class SandboxTestbed:
                 "        fails.append(_n + ': ' + str(_e)[:120])\n"
                 "if fails:\n"
                 "    print('INSTANTIATE_FAIL ' + ' | '.join(fails)); sys.exit(3)\n"
-                "print('MEM_KB', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)")
+                "print('MEM_KB', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)\n"
+                # 2026-12-03 (cal-3): micro-workload. Copy+import wall time is
+                # page-cache noise as a speed signal; if the module exposes a
+                # sensor-like callable (module-level run()/check(), else a
+                # no-arg class instance's sense()/run()/check()), execute it
+                # 3x and report the min as WORK_MS — the speed component then
+                # measures the CODE, not the cache. Fully guarded: any failure
+                # falls back to wall time (no WORK_MS line printed).
+                "import time as _wt\n"
+                "_fn = None\n"
+                "for _cn in ('run', 'check'):\n"
+                "    _f = getattr(m, _cn, None)\n"
+                "    if callable(_f) and not inspect.isclass(_f):\n"
+                "        try:\n"
+                "            _sg = inspect.signature(_f)\n"
+                "            if all(p.default is not p.empty or p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in _sg.parameters.values()):\n"
+                "                _fn = _f\n"
+                "        except (TypeError, ValueError):\n"
+                "            pass\n"
+                "    if _fn is not None:\n"
+                "        break\n"
+                "if _fn is None:\n"
+                "    for _n2, _c2 in inspect.getmembers(m, inspect.isclass):\n"
+                "        if _c2.__module__ != m.__name__ or inspect.isabstract(_c2):\n"
+                "            continue\n"
+                "        try:\n"
+                "            _sg2 = inspect.signature(_c2)\n"
+                "            if any(p.default is p.empty and p.kind in (p.POSITIONAL_OR_KEYWORD, p.POSITIONAL_ONLY) for p in _sg2.parameters.values()):\n"
+                "                continue\n"
+                "            _inst = _c2()\n"
+                "        except Exception:\n"
+                "            continue\n"
+                "        for _mn in ('sense', 'run', 'check'):\n"
+                "            _mm = getattr(_inst, _mn, None)\n"
+                "            if callable(_mm):\n"
+                "                _fn = _mm\n"
+                "                break\n"
+                "        if _fn is not None:\n"
+                "            break\n"
+                "if _fn is not None:\n"
+                "    try:\n"
+                "        import signal as _sig\n"
+                "        def _hdl(_s, _fr):\n"
+                "            raise TimeoutError('micro-workload soft cap')\n"
+                "        _sig.signal(_sig.SIGALRM, _hdl)\n"
+                "        _sig.setitimer(_sig.ITIMER_REAL, 20.0)\n"
+                "        _ts = []\n"
+                "        for _ in range(3):\n"
+                "            _t0 = _wt.perf_counter()\n"
+                "            _fn()\n"
+                "            _ts.append((_wt.perf_counter() - _t0) * 1000.0)\n"
+                "        _sig.setitimer(_sig.ITIMER_REAL, 0.0)\n"
+                "        print('WORK_MS %.3f' % min(_ts))\n"
+                "    except Exception:\n"
+                "        try:\n"
+                "            _sig.setitimer(_sig.ITIMER_REAL, 0.0)\n"
+                "        except Exception:\n"
+                "            pass\n"
+            )
             
             rc, out, perr = self._spawn(
                 [sys.executable, "-c", probe], cwd=sdir, timeout=self.timeout_sec)
             elapsed_ms = (time.monotonic() - start) * 1000
 
             mem_mb = 0.0
+            work_ms = None
             for line in out.decode(errors="replace").splitlines():
                 if line.startswith("MEM_KB "):
                     try:
                         mem_mb = int(line.split()[1]) / 1024.0  # Linux: KB
+                    except (IndexError, ValueError):
+                        pass
+                elif line.startswith("WORK_MS "):
+                    try:
+                        work_ms = float(line.split()[1])
                     except (IndexError, ValueError):
                         pass
 
@@ -132,5 +196,11 @@ class SandboxTestbed:
                 return {"status": "failed", "stage": "import",
                         "error": perr.decode(errors="replace")[:300],
                         "execution_time_ms": elapsed_ms, "memory_peak_mb": mem_mb}
+            if work_ms is not None:
+                # cal-3: speed signal = timed micro-workload, not copy+import wall
+                return {"status": "completed", "execution_time_ms": work_ms,
+                        "memory_peak_mb": mem_mb, "timing_basis": "micro_workload",
+                        "wall_time_ms": elapsed_ms}
             return {"status": "completed",
-                    "execution_time_ms": elapsed_ms, "memory_peak_mb": mem_mb}
+                    "execution_time_ms": elapsed_ms, "memory_peak_mb": mem_mb,
+                    "timing_basis": "wall"}

@@ -107,24 +107,15 @@ def run_idea(idea, engine, evaluator, testbed, num_variants):
     rec = {"idea": {k: v for k, v in idea.items() if k != "code"},
            "variants": []}
 
-    # Baseline: the unmutated file through the same gates
-    base_result = testbed.run_variant("baseline", original, rel_path)
-    rec["baseline"] = {
-        "status": base_result.get("status"),
-        "execution_time_ms": round(base_result.get("execution_time_ms", 0), 1),
-        "memory_peak_mb": round(base_result.get("memory_peak_mb", 0), 1),
-    }
-    baseline_score = None
-    if base_result.get("status") == "completed":
-        evaluator.set_baseline(rel_path,
-                               base_result["execution_time_ms"],
-                               base_result["memory_peak_mb"])
-        baseline_score = evaluator.evaluate("baseline", original,
-                                            rel_path, base_result)
-    else:
-        banner(f"STAGE baseline WARNING — original failed testbed "
-               f"({base_result.get('stage')}): "
-               f"{base_result.get('error', '')[:120]}")
+    # 2026-12-03 (cal-3): honest ruler. The baseline is sampled TWICE — once
+    # before and once after the variant runs — and the MIN is used (the first
+    # run pays cold page-cache costs; a cold-first single baseline made both
+    # 'increase' and 'decrease' mutations look faster than the original).
+    base1 = testbed.run_variant("baseline", original, rel_path)
+    if base1.get("status") == "completed":
+        evaluator.record_baseline_sample(rel_path,
+                                         base1["execution_time_ms"],
+                                         base1["memory_peak_mb"])
 
     # Generate variants, dedupe identical code (placeholders can no-op)
     seen, variants = set(), []
@@ -135,13 +126,53 @@ def run_idea(idea, engine, evaluator, testbed, num_variants):
             v["hash"] = h
             variants.append(v)
 
-    # Test + score each variant
+    # Test each variant (scoring deferred until baseline sample 2 is in)
+    runs = [(v, testbed.run_variant(v["id"], v["code"], rel_path))
+            for v in variants]
+
+    # Baseline sample 2 (warm) — the evaluator keeps the min of the samples
+    base2 = testbed.run_variant("baseline_post", original, rel_path)
+    if base2.get("status") == "completed":
+        evaluator.record_baseline_sample(rel_path,
+                                         base2["execution_time_ms"],
+                                         base2["memory_peak_mb"])
+
+    base_runs = [b for b in (base1, base2) if b.get("status") == "completed"]
+    base_basis = None
+    baseline_score = None
+    rec["baseline"] = {
+        "status": "completed" if base_runs else base1.get("status"),
+        "runs_ms": [round(b.get("execution_time_ms", 0.0), 1)
+                    for b in (base1, base2)],
+        "execution_time_ms": round(min((b["execution_time_ms"] for b in base_runs),
+                                       default=0.0), 1),
+        "memory_peak_mb": round(min((b["memory_peak_mb"] for b in base_runs),
+                                    default=0.0), 1),
+        "timing_basis": (base_runs[0].get("timing_basis", "wall")
+                         if base_runs else None),
+    }
+    if base_runs:
+        best_base = min(base_runs, key=lambda b: b["execution_time_ms"])
+        base_basis = best_base.get("timing_basis", "wall")
+        baseline_score = evaluator.evaluate("baseline", original,
+                                            rel_path, best_base)
+    else:
+        banner(f"STAGE baseline WARNING — original failed testbed "
+               f"({base1.get('stage')}): "
+               f"{base1.get('error', '')[:120]}")
+
+    # Score each variant against the min baseline
     scores = []
     best = None
-    for v in variants:
-        vres = testbed.run_variant(v["id"], v["code"], rel_path)
+    for v, vres in runs:
         score = evaluator.evaluate(v["id"], v["code"], rel_path, vres)
         scores.append(score)
+        basis = vres.get("timing_basis", "wall")
+        # cal-3 guard: a variant timed on a different basis than the baseline
+        # (e.g. a mutation that removed the workload callable) is not
+        # comparable — it may not win.
+        comparable = (base_basis is None or vres.get("status") != "completed"
+                      or basis == base_basis)
         vrec = {
             "variant_id": v["id"],
             "mutation_type": v["mutation_type"],
@@ -150,6 +181,8 @@ def run_idea(idea, engine, evaluator, testbed, num_variants):
             "code_sha1": v["hash"],
             "testbed_status": vres.get("status"),
             "testbed_stage": vres.get("stage"),
+            "timing_basis": basis,
+            "comparable": comparable,
             "overall_score": round(score.overall_score, 4),
             "correctness": score.correctness_score,
             "speed": round(score.speed_score, 4),
@@ -161,7 +194,7 @@ def run_idea(idea, engine, evaluator, testbed, num_variants):
         rec["variants"].append(vrec)
         # Only CHANGED variants may win: a no-op mutation is never a growth
         # candidate (defense in depth — the changed_code gate also checks).
-        if (score.passed and v["code"] != original
+        if (comparable and score.passed and v["code"] != original
                 and (best is None or score.overall_score > best[1].overall_score)):
             best = (v, score)
 

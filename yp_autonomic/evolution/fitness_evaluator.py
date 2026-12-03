@@ -57,6 +57,24 @@ class FitnessEvaluator:
         self.baseline_times[component] = execution_time_ms
         self.baseline_memory[component] = memory_mb
 
+    def record_baseline_sample(self, component: str, execution_time_ms: float,
+                               memory_mb: float):
+        """2026-12-03 (cal-3): min-keeping baseline samples (cold-cache guard).
+
+        A single baseline measured BEFORE the variants pays first-touch
+        page-cache/import costs the variants never pay, so the ruler measured
+        the cache, not the code (both 'increase timeout' AND 'decrease
+        timeout' were promoted on that noise). The cycle now samples the
+        baseline before AND after the variant runs; the honest baseline is
+        the MIN across samples."""
+        if component in self.baseline_times:
+            self.baseline_times[component] = min(self.baseline_times[component],
+                                                 execution_time_ms)
+            self.baseline_memory[component] = min(self.baseline_memory[component],
+                                                  memory_mb)
+        else:
+            self.set_baseline(component, execution_time_ms, memory_mb)
+
     def evaluate(self, variant_id: str, variant_code: str,
                 component: str, container_result: Dict) -> FitnessScore:
         """
