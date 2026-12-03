@@ -407,6 +407,18 @@ def one_cycle(st):
         return "daily_cap"
     picked = pick_proposal(st)
     if not picked:
+        # cal-8c: a quiet idle tick with NO new context since the last idea
+        # attempt does not spend tokens — with identical inputs the brain
+        # just re-derives the same (repeat-skipped) answer. Any context
+        # change (agenda/goals/failed-units/drawer/history) re-arms the call;
+        # event wake already cuts the sleep short when that happens.
+        if (st.get("last_gen_outcome") in ("gen_repeat", "gen_unparseable",
+                                           "gen_failed", "gen_error", "quiet_breath")
+                and st.get("last_gen_sig") == _context_sig(st)):
+            say("quiet breath — no new context since the last idea attempt; brain call skipped")
+            st["last_gen_outcome"] = "quiet_breath"
+            return "quiet_breath"
+        st["last_gen_sig"] = _context_sig(st)
         say("drawer exhausted — asking the brain for one new idea")
         try:
             gen = generate_idea(st)
@@ -504,6 +516,14 @@ def one_cycle(st):
 
 def _prob_key(p):
     return hashlib.sha1((str(p.get("kind")) + "|" + str(p.get("what"))).encode()).hexdigest()[:10]
+
+
+def _context_sig(st):
+    """cal-8c: everything the idea prompt can see, in one comparable value —
+    if none of it changed since the last generation attempt, a new attempt
+    would produce the same answer (observed live: repeat-skip burn)."""
+    return [_sig(SD_JSON), _sig(GOALS), _failed_units(), _drawer_pending(),
+            len(st.get("processed_desc", [])), len(st.get("rejected_targets", []))]
 
 
 def _sig(path):
