@@ -104,7 +104,7 @@ class SystemHygieneSensor(Sensor):
         try:
             result = subprocess.run(
                 ["pgrep", "-f", "python.*yellow_phoenix"],
-                capture_output=True, text=True, timeout=6
+                capture_output=True, text=True, timeout=4
             )
             if result.returncode == 0:
                 pids = [p.strip() for p in result.stdout.strip().split("\n") if p.strip()]
