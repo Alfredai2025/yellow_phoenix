@@ -39,8 +39,9 @@ class WiringHealthSensor(Sensor):
 
     def __init__(self):
         self.failure_counts: Dict[str, int] = {}
-        self.states: Dict[str, str] = {}  # HEALTHY, DEGRADED, DEAD
+        self.states: Dict[str, str] = {}  # HEALTHY, DEGRADED, DEAD, UNKNOWN
         self.manifest = self._load_manifest()
+        self._logged_unknown = set()  # track reasons logged once per run
 
     def _load_manifest(self):
         try:
@@ -70,7 +71,8 @@ class WiringHealthSensor(Sensor):
 
             ping_spec = comp.get("ping")
             ok = False
-            skip_failure = False
+            unknown = False
+            unknown_reason = ""
 
             if ping_spec:
                 try:
@@ -84,9 +86,12 @@ class WiringHealthSensor(Sensor):
                         fn = getattr(fn, attr)
                     fn()  # cheap ping
                     ok = True
+                except ImportError as e:
+                    unknown = True
+                    unknown_reason = f"Module import failed for ping: {parts[0]} ({e})"
                 except AttributeError:
-                    # Ping method does not exist yet — skip counting as failure
-                    skip_failure = True
+                    unknown = True
+                    unknown_reason = f"Ping method not found: {ping_spec}"
                 except Exception as e:
                     logger.debug(f"Bridge {name} ping failed: {e}")
             else:
@@ -94,10 +99,24 @@ class WiringHealthSensor(Sensor):
                 try:
                     importlib.import_module(comp.get("module", "yp_bridge"))
                     ok = True
-                except Exception:
-                    pass
+                except Exception as e:
+                    unknown = True
+                    unknown_reason = f"Module import failed: {comp.get('module', 'yp_bridge')} ({e})"
 
-            if skip_failure:
+            if unknown:
+                # Log reason once per run
+                if unknown_reason not in self._logged_unknown:
+                    logger.info(f"Bridge {name} health unknown: {unknown_reason}")
+                    self._logged_unknown.add(unknown_reason)
+                self.states[name] = "UNKNOWN"
+                findings.append({
+                    "severity": "INFO",
+                    "category": "wiring",
+                    "type": "wiring_unknown",
+                    "message": f"Bridge {name} health unknown: {unknown_reason}",
+                    "target": name,
+                    "auto_fixable": False,
+                })
                 continue
 
             if ok:
