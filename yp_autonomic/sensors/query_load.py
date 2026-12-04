@@ -3,6 +3,7 @@ Query Load Sensor
 Detects active query traffic and signals the agent to throttle non-critical sensors.
 """
 import json
+import logging
 import time
 import os
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import List, Dict, Any
 from yp_autonomic.sensors import Sensor
 
 BASE = Path(os.getenv("YP_BASE_DIR", str(Path.home() / "yellow_phoenix")))
+
+logger = logging.getLogger(__name__)
 
 
 class QueryLoadSensor(Sensor):
@@ -21,6 +24,7 @@ class QueryLoadSensor(Sensor):
         self.log_path = BASE / "data" / "query_log.jsonl"
         self.last_count = 0
         self.last_check = 0.0
+        self._unknown_logged = False  # ensure "unknown" reason is logged once per run
 
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
@@ -52,8 +56,24 @@ class QueryLoadSensor(Sensor):
         )
 
         qps = recent / 30.0
+        # Clamp score to a bounded [0, 1] range (10 qps → score 1.0)
+        score = min(1.0, max(0.0, qps / 10.0))
 
-        if qps > 5.0 or bench_running:
+        if recent == 0:
+            # Emit a neutral "unknown" status when no queries are seen
+            findings.append({
+                "severity": "UNKNOWN",
+                "category": "query_load",
+                "type": "unknown",
+                "message": "No queries detected in the last 30s; load status unknown.",
+                "auto_fixable": False,
+                "target": "soak",
+                "meta": {"qps": qps, "bench_running": bench_running, "score": score},
+            })
+            if not self._unknown_logged:
+                logger.info("Query load unknown: no queries in the last 30s. Reason logged once per run.")
+                self._unknown_logged = True
+        elif qps > 5.0 or bench_running:
             findings.append({
                 "severity": "MEDIUM",
                 "category": "query_load",
@@ -61,7 +81,7 @@ class QueryLoadSensor(Sensor):
                 "message": f"High query load: {qps:.1f} qps, bench_running={bench_running}",
                 "auto_fixable": True,
                 "target": "soak",
-                "meta": {"qps": qps, "bench_running": bench_running},
+                "meta": {"qps": qps, "bench_running": bench_running, "score": score},
             })
 
         self.last_count = recent
