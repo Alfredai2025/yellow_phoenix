@@ -30,7 +30,16 @@ def ledger_tail(profile, n=4):
     if not os.path.exists("data/vines/health.jsonl"):
         return []
     rows = [json.loads(l) for l in open("data/vines/health.jsonl") if l.strip()]  # 2026-12-01 fix-all: skip empty/partial lines
-    return [r for r in rows if r["profile"] == profile][-n:]
+    # 2026-12-02 brain_1796353766: guard missing 'profile' key
+    filtered = []
+    for r in rows:
+        p = r.get('profile')
+        if p is None:
+            print(f"[governor] warning: health.jsonl entry missing 'profile' key, skipping: {json.dumps(r)[:100]}")
+            continue
+        if p == profile:
+            filtered.append(r)
+    return filtered[-n:]
 
 
 def main():
