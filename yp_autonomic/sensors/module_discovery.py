@@ -33,6 +33,8 @@ class ModuleDiscoverySensor(Sensor):
         self.bridge_path = self.project_root / "yp_bridge.py"
         self.wiring_map = self.project_root / "WIRING_MAP.md"
         self.manifest = self._load_manifest()
+        self._dedup_cache = set()
+        self._suppressed_count = 0
 
     def _load_manifest(self) -> List[Dict[str, Any]]:
         """Load known components from wiring map or manifest."""
@@ -48,13 +50,22 @@ class ModuleDiscoverySensor(Sensor):
 
     def sense(self) -> List[Dict[str, Any]]:
         """Return findings as expected by the autonomic agent."""
+        self._dedup_cache = set()
+        self._suppressed_count = 0
         result = self.scan()
         findings = []
         for f in result.get("findings", []):
+            key = (f.get("type"), f.get("target"))
+            if key in self._dedup_cache:
+                self._suppressed_count += 1
+                continue
+            self._dedup_cache.add(key)
             finding = dict(f)
             finding["category"] = finding.get("category", "module_discovery")
             finding.setdefault("auto_fixable", finding["type"] == "missing_bridge")
             findings.append(finding)
+        if self._suppressed_count > 0:
+            logger.info(f"Suppressed {self._suppressed_count} duplicate finding(s) in this module discovery run.")
         return findings
 
     def scan(self) -> Dict[str, Any]:
