@@ -53,7 +53,7 @@ class ServiceHealthSensor(Sensor):
             try:
                 req = urllib.request.Request(self._api_url, method="GET")
                 req.add_header("Accept", "application/json")
-                with urllib.request.urlopen(req, timeout=2) as resp:
+                with urllib.request.urlopen(req, timeout=3) as resp:
                     if resp.status != 200:
                         if attempt < max_attempts:
                             time.sleep(backoff)
