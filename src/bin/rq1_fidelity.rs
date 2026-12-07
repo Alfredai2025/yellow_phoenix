@@ -12,7 +12,7 @@ fn read_f32(path: &str) -> Vec<f32> {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let d = if a.len() > 1 { a[1].clone() } else { "/Users/mac/yp_ann/data/step4".into() };
+    let d = if a.len() > 1 { a[1].clone() } else { "/data/yp_ann/data/step4".into() };
     let codes = std::fs::read(format!("{d}/rabitq_codes_m1.u8")).expect("codes");
     let sv = read_f32(&format!("{d}/rabitq_sv_m1.f32"));
     let nr = read_f32(&format!("{d}/rabitq_norm_m1.f32"));

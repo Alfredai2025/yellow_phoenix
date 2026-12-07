@@ -52,7 +52,7 @@ fn row_of(arena: &[u64], id: u64) -> &[u64; WORDS] {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let path = a.get(1).cloned().unwrap_or_else(|| "/Users/mac/yp_ann/data/vibe/yahoo-minilm_sq2_96.u8".into());
+    let path = a.get(1).cloned().unwrap_or_else(|| "/data/yp_ann/data/vibe/yahoo-minilm_sq2_96.u8".into());
     let bytes = std::fs::read(&path).expect("codes");
     assert!(bytes.len() % ROW == 0);
     let n = (bytes.len() / ROW) as u64;

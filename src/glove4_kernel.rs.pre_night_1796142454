@@ -6,7 +6,7 @@
 //!
 //! ADDITIVE module: self-contained, no edits to existing engine code paths.
 //! Protocol-faithful port of the validated standalone bench
-//! (/root/glove_probe/glove4, parity EXACT vs the campaign probe at
+//! (/data/glove_probe/glove4, parity EXACT vs the campaign probe at
 //! ef1536/2048/3072/3584/4096/4700, nq500).
 //!
 //! Kernel selection at runtime: AVX-512 (vpermt2pd pair-select, per-lane FP

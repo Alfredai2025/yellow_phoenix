@@ -57,7 +57,7 @@ fn main() {
 
     let path = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "/Users/mac/yp_ann/data/vibe/yahoo-minilm_bits1_512.u8".into());
+        .unwrap_or_else(|| "/data/yp_ann/data/vibe/yahoo-minilm_bits1_512.u8".into());
     let t0 = Instant::now();
     let bytes = std::fs::read(&path).expect("read codes file");
     assert!(bytes.len() % ROW == 0, "codes file not a multiple of {ROW}B");

@@ -1,10 +1,10 @@
 // glove4_sweep.rs — engine-side 4-bit glove walk sweep (single thread).
 // Loads the YPFL v3 graph + codes4bit and runs the same protocol as the
-// validated standalone bench (/root/glove_probe/glove4): recall@100, pops,
+// validated standalone bench (/data/glove_probe/glove4): recall@100, pops,
 // evals, ns/eval, single-thread QPS per ef.
 //
 // Usage: glove4_sweep [efs_csv] [nq] [data_dir]
-//   defaults: efs=1536,2048,3072  nq=500  data_dir=/root/glove_probe/data
+//   defaults: efs=1536,2048,3072  nq=500  data_dir=/data/glove_probe/data
 // Env: GLOVE4_KERNEL=scalar|avx2|avx512 (default autodetect),
 //      GLOVE4_FAST=1 (pair-add accumulator; NOT bit-exact; experiment only).
 
@@ -26,7 +26,7 @@ fn main() {
         .map(|x| x.parse().unwrap())
         .collect();
     let nq: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(500);
-    let d = args.get(3).map(|s| s.as_str()).unwrap_or("/root/glove_probe/data");
+    let d = args.get(3).map(|s| s.as_str()).unwrap_or("/data/glove_probe/data");
 
     let fast = std::env::var("GLOVE4_FAST").map(|v| v == "1").unwrap_or(false);
     let pf = std::env::var("GLOVE_NO_PF").map(|v| v != "1").unwrap_or(true);

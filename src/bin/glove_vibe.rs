@@ -35,7 +35,7 @@ fn main() {
     let ef: usize = args[2].parse().expect("ef");
     let nq_req: usize = args[3].parse().expect("nq");
     let runs: usize = args[4].parse().expect("runs");
-    let d = args.get(5).map(|s| s.as_str()).unwrap_or("/root/glove_probe/data");
+    let d = args.get(5).map(|s| s.as_str()).unwrap_or("/data/glove_probe/data");
     const K: usize = 100; // official count
 
     let hp = std::env::var("GLOVE_NO_HP").map(|v| v != "1").unwrap_or(true);

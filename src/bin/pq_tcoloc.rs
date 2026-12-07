@@ -26,7 +26,7 @@ fn main() {
     // topology via the PQ engine (meta not needed for CSR extraction)
     // meta unused (CSR only); give the loader the real meta path if present
     let meta = std::env::var("YP_PQ_META")
-        .unwrap_or_else(|_| "/Users/mac/yp_ann/data/vibe/yahoo-minilm_pq96_96.json".into());
+        .unwrap_or_else(|_| "/data/yp_ann/data/vibe/yahoo-minilm_pq96_96.json".into());
     let codes = pams::pq_hnsw::PqCodes::load(&a[1], &meta).expect("codes load");
     let mut engine = pams::pq_hnsw::PqHNSW::new(codes);
     engine.load_ypfl(&a[2]).expect("graph");

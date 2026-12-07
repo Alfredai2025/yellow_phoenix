@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Marc John Sawyer
 
 //! glove2_kernel — 2-bit arm of the glove walk (serving-grade port of the
-//! standalone /root/glove_probe/glove4/src/bin/glove2_simd.rs, itself a
+//! standalone /data/glove_probe/glove4/src/bin/glove2_simd.rs, itself a
 //! bit-exact port of g2_probe_e2.py with E2_MARGIN=0 E2_FLUSH_J=0).
 //!
 //! ADDITIVE module: reuses the graph/walk plumbing from glove4_kernel; adds

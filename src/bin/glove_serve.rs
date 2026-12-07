@@ -45,7 +45,7 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .or_else(|| std::env::var("GLOVE4_MARGIN").ok().and_then(|s| s.parse().ok()))
         .unwrap_or(0.0);
-    let d = args.get(6).map(|s| s.as_str()).unwrap_or("/root/glove_probe/data");
+    let d = args.get(6).map(|s| s.as_str()).unwrap_or("/data/glove_probe/data");
     assert!(passes >= 1, "passes >= 1");
     if arm == 2 && margin != 0.0 {
         eprintln!("[glove_serve] WARNING: margin is arm-4 only in the engine; ignoring for arm 2");

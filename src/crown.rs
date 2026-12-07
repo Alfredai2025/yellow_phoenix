@@ -6,7 +6,7 @@
 //! = per-dim b=2 Lloyd-Max codec re-rank (32 B/vec, ADC via per-query LUT);
 //! top-10 by codec score. ZERO payload — total storage is the pack itself.
 //!
-//! Ported from /Users/mac/yp_ann/probe_fusion_rung4.py. Semantics preserved;
+//! Ported from /data/yp_ann/probe_fusion_rung4.py. Semantics preserved;
 //! two documented, immaterial differences (P11 interval covers both):
 //!   1. Ranking score: the probe uses s2 = 2*r.q - |r|^2 - |q|^2; here the
 //!      algebraically identical dist^2 = sum_d (r_d - q_d)^2 is ranked

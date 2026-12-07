@@ -28,7 +28,7 @@ fn data_dir() -> &'static str {
     static D: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     D.get_or_init(|| {
         std::env::var("YP_DATA_DIR")
-            .unwrap_or_else(|_| "/Users/mac/yellow_phoenix/probes/crown_t/data".into())
+            .unwrap_or_else(|_| "/data/yellow_phoenix/probes/crown_t/data".into())
     })
 }
 

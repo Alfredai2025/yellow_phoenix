@@ -1,5 +1,5 @@
 // glove_engine.rs — WRAPPER PHASE 1 (2026-12-02, pre-registered in
-// /root/glove_probe/WRAPPER_PHASE1_20261202.md): the ONE general engine
+// /data/glove_probe/WRAPPER_PHASE1_20261202.md): the ONE general engine
 // binary of the crown family — runtime N/D read from the data files, no
 // compile-time dataset constants.
 //
@@ -606,11 +606,11 @@ fn main() {
             let ef: usize = a.get(2).expect("ef").parse().expect("ef");
             let nq: usize = a.get(3).expect("nq").parse().expect("nq");
             let passes: usize = a.get(4).expect("passes").parse().expect("passes");
-            let d = a.get(5).map(|s| s.as_str()).unwrap_or("/root/glove_probe/vibe_data");
+            let d = a.get(5).map(|s| s.as_str()).unwrap_or("/data/glove_probe/vibe_data");
             bench(ef, nq, passes, d);
         }
         "serve" => {
-            let d = a.get(2).map(|s| s.as_str()).unwrap_or("/root/glove_probe/vibe_data");
+            let d = a.get(2).map(|s| s.as_str()).unwrap_or("/data/glove_probe/vibe_data");
             serve(d);
         }
         other => {

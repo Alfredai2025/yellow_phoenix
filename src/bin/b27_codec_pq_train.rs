@@ -50,7 +50,7 @@ fn read_f32(path: &str) -> Vec<f32> {
 fn logln(s: &str) {
     eprintln!("{}", s);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true)
-        .open("/Users/mac/yp_ann/logs/b27_codec_train.log") {
+        .open("/data/yp_ann/logs/b27_codec_train.log") {
         let _ = writeln!(f, "[{}] {}", now(), s);
     }
 }
@@ -305,7 +305,7 @@ fn main() {
     // ---- flat-QA pearson (the PRE-REGISTERED space gate) ----
     // dial convention: 200 gt100 queries x 2000 corpus rows (ids 0..2000,
     // orig labeling); est measure vs exact cos (x_hat . q_hat over raw dims).
-    let qpath = "/Users/mac/yp_ann/data/vibe/yahoo-minilm_gt100.queries.f32";
+    let qpath = "/data/yp_ann/data/vibe/yahoo-minilm_gt100.queries.f32";
     let qbytes = std::fs::read(qpath).expect("queries");
     let nq = 200;
     let queries: Vec<Vec<f32>> = (0..nq)
@@ -432,12 +432,12 @@ fn main() {
         // (env overrides exist for the smoke test only — defaults are the
         // banked artifacts)
         let rq_codes = std::fs::read(std::env::var("YP_PQ_RQ1_CODES")
-            .unwrap_or_else(|_| "/Users/mac/yp_ann/data/step4/rq1_codes_gorder_dense_m.u8".into()))
+            .unwrap_or_else(|_| "/data/yp_ann/data/step4/rq1_codes_gorder_dense_m.u8".into()))
             .expect("rq1 48B codes");
         let rq_sv = read_f32(&std::env::var("YP_PQ_RQ1_SV")
-            .unwrap_or_else(|_| "/Users/mac/yp_ann/data/step4/rq1_sv_gorder_dense_m.f32".into()));
+            .unwrap_or_else(|_| "/data/yp_ann/data/step4/rq1_sv_gorder_dense_m.f32".into()));
         let rq_nr = read_f32(&std::env::var("YP_PQ_RQ1_NR")
-            .unwrap_or_else(|_| "/Users/mac/yp_ann/data/step4/rabitq_norm_gorder_dense_m.f32".into()));
+            .unwrap_or_else(|_| "/data/yp_ann/data/step4/rabitq_norm_gorder_dense_m.f32".into()));
         assert_eq!(rq_codes.len(), n * 48, "rq1 codes n mismatch");
         if gmap.iter().any(|&o| o as usize >= n) {
             // smoke-test-only situation: truncated payload/map (the map is a

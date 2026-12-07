@@ -17,7 +17,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let row_b: usize = a.get(1).and_then(|s| s.parse().ok()).unwrap_or(96);
     assert!(row_b == 96 || row_b == 64, "row_bytes must be 96 or 64");
-    let d = "/Users/mac/yp_ann/data/step4";
+    let d = "/data/yp_ann/data/step4";
     let codes_path = a.get(2).cloned()
         .unwrap_or_else(|| format!("{d}/rabitq2_codes_m1.u8"));
     let levels_path = a.get(3).cloned()
@@ -26,7 +26,7 @@ fn main() {
     let levels = read_f32(&levels_path);
     eprintln!("levels = {:?}", levels);
     let p = read_f32(&format!("{d}/rabitq_P_m1.f32"));
-    let qbytes = std::fs::read("/Users/mac/yp_ann/data/vibe/yahoo-minilm_gt100.queries.f32").unwrap();
+    let qbytes = std::fs::read("/data/yp_ann/data/vibe/yahoo-minilm_gt100.queries.f32").unwrap();
     for qi in 0..3usize {
         let q: Vec<f32> = qbytes[qi * RQ_DIM * 4..(qi + 1) * RQ_DIM * 4]
             .chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
