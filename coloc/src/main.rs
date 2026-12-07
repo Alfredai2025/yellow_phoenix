@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
-// coloc_build.rs — NIGHT COUNCIL lever (e) (2026-12-02, pre-registered in
-// /root/glove_probe/COUNCIL_NIGHT_20261202.md): per-EDGE target-code
+// coloc_build.rs — NIGHT COUNCIL lever (e) (2026-12-02, pre-registered in the
+// council-night ledger): per-EDGE target-code
 // colocation builder (the VIBE-leader layout: gathers become sequential).
 //
 // Row per node u (fixed stride, 64B-aligned): K u32 edge-target ids (pad
