@@ -24,11 +24,11 @@ run_stage() { # name tries csv extra_env...
     echo "=== ARM $name ===" >> "$LOG"
     echo "--- arm $name attempt $try $(date) ---" >> "$LOG"
     if [ -n "$csv" ]; then
-      env YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026" \
+      env YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD" \
           YP_SWEEP_LOG="$csv" $BASE_ENV "$@" \
           "$BIN" $args >> "$LOG" 2>&1
     else
-      env YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026" \
+      env YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD" \
           $BASE_ENV "$@" \
           "$BIN" $args >> "$LOG" 2>&1
     fi

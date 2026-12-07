@@ -28,7 +28,7 @@
 # pre-flight ls of REAL files + 9G disk floor, nohup detached, per-chain log,
 # argv+protocol logged. No caffeinate. Namespace gf_b; commits "gf_b:".
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 ANN=/Users/mac/yp_ann
 G=$ANN/logs

@@ -9,7 +9,7 @@ reconstruct; 2 or fewer reveal nothing (information-theoretic). Implementation:
 1. **Release-signing private key** (Ed25519, 32 bytes; public key in
    `yp_integrity/PUBLIC_KEY.b64`). Signs release manifests
    (`yp_integrity/release_sign.py`). Never in git.
-2. **Constitution genesis seed** (`yp_phoenix_2026`) — the first real custody
+2. **Constitution genesis seed** (`YP_COMMUNITY_BUILD`) — the first real custody
    operation per the build order.
 
 ## Share locations (decided 2026-09-26; contents NEVER committed)

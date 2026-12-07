@@ -29,7 +29,7 @@
 # no caffeinate. Protocol v1: gate logs argv+env; raw runs -> gf_b2_runs/;
 # [gate] summaries -> gf_b2_gates.log. All timings SCOUT (M3, Xeon=M3/2.4).
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 G=/Users/mac/yp_ann/logs
 M=$G/gf_b2_chain.log

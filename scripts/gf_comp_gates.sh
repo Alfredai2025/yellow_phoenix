@@ -12,7 +12,7 @@
 # DISK NOTE: 44Gi avail (< 55Gi hard rule) — NO artifact-writing stages in this chain
 #   (logs only, <200MB); deviation logged loud here per rule-amendment spirit.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 G=/Users/mac/yp_ann/logs
 M=$G/gf_comp_chain.log

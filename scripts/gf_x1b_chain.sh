@@ -37,7 +37,7 @@ set -u
 # P27 loud-death harness (same lesson as gf_x1_chain.sh: trap + loud log).
 M=/Users/mac/yp_ann/logs/gf_x1b_chain.log
 trap 'echo "=== GF X1B CHAIN TRAP EXIT/SIGNAL (exit=$?) $(date) ===" >> "$M"' EXIT TERM INT HUP
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 G=/Users/mac/yp_ann/logs
 RUNS=$G/gf_x1b_runs

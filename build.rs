@@ -6,9 +6,12 @@ use std::path::Path;
 use std::process::Command;
 
 fn main() {
-    // Read genesis phrase from environment at build time
+    // Read genesis phrase from environment at build time. Optional: community
+    // builds fall back to a public default. The derived seed feeds only
+    // telemetry/clockwork adjudication hashes — never graph construction —
+    // so any value (or none) reproduces identical graphs.
     let phrase = env::var("YP_GENESIS_PHRASE")
-        .expect("YP_GENESIS_PHRASE must be set at build time");
+        .unwrap_or_else(|_| "YP_COMMUNITY_BUILD".to_string());
 
     // Security: refuse to build if the phrase is empty (would produce a
     // trivially guessable or zero seed).

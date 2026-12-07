@@ -5,7 +5,7 @@
 # Robust: per-phase error capture; a phase failure does not block later phases.
 set -uo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
-export YP_GENESIS_PHRASE=yp_phoenix_2026
+export YP_GENESIS_PHRASE=YP_COMMUNITY_BUILD
 cd /Users/mac/yellow_phoenix
 
 LOG=logs/overnight_ab.log

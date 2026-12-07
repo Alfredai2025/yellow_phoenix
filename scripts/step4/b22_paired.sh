@@ -5,7 +5,7 @@
 # Precedent: B3 GOrder +~5% garnish; B21 pairing amendment. Machine noisy ->
 # verdicts on paired deltas + deterministic counters (pops/recall), walk = scout.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 G=$L/b22_gates.log
 D=~/yp_ann/data/step4

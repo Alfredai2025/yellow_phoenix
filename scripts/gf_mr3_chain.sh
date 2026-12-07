@@ -36,7 +36,7 @@
 # CARGO_TARGET_DIR=/tmp/yp_mr3_target — DO NOT touch /tmp/yp_mr0_target or
 # /tmp/yp_gf_target (other sessions' chains may run).
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 G=/Users/mac/yp_ann/logs
 M=$G/gf_mr3_chain.log

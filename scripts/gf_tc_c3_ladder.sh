@@ -17,7 +17,7 @@ set -u
 PF=/root/pf
 M=$PF/logs/gf_tc_c3_ladder.log
 trap 'echo "=== GF_TC C3 TRAP EXIT/SIGNAL (exit=$?) $(date) ===" >> "$M"' EXIT TERM INT HUP
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 RUNS=$PF/logs/gf_tc_c3_runs
 mkdir -p "$RUNS"
 BIN=$PF/repo/target/release/rabitq_gate

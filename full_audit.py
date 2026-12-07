@@ -5,7 +5,7 @@ Verifies: mmap, scaling, cache isolation, path correctness, result validity
 """
 import os, sys, time, tracemalloc, psutil, numpy as np, ctypes
 
-os.environ.setdefault('YP_GENESIS_PHRASE', 'yp_phoenix_2026')
+os.environ.setdefault('YP_GENESIS_PHRASE', 'YP_COMMUNITY_BUILD')
 
 print("=" * 70)
 print("YELLOW PHOENIX COMPLETE AUDIT")

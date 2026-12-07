@@ -2,7 +2,7 @@
 # gf_comp_oppoints.sh — direct operating-point gates at the interpolated min-ef cells.
 # Predictions: c@1450 >=0.92 (interp 0.9202) ; s@1484 >=0.92 (interp 0.9200) ; s@1320 >=0.90 (interp 0.9000)
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 G=/Users/mac/yp_ann/logs
 M=$G/gf_comp_oppoints.log

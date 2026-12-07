@@ -6,7 +6,7 @@ Fixes PID format mismatch by deriving everything from e.cache.
 import os, re, json, pickle, sys
 from collections import defaultdict
 
-os.environ.setdefault('YP_GENESIS_PHRASE', 'yp_phoenix_2026')
+os.environ.setdefault('YP_GENESIS_PHRASE', 'YP_COMMUNITY_BUILD')
 
 import yp_bridge
 import numpy as np

@@ -3,7 +3,7 @@
 # Last D1 cell: does degree ~20-25 shave pops without fattening stops?
 # P27 kit: per-stage retries, loud banners, completion markers, nohup-detached.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 M=~/yp_ann/logs/b21_mid_chain.log
 D=~/yp_ann/data/step4

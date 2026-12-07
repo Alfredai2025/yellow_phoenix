@@ -5,7 +5,7 @@
 # deltas + deterministic counters (pops/recall/evals); walk_p50 = scout.
 # Guards: recall >= 0.9343 vs gt; per-pop bytes reported from block counts.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 G=$L/b23_gates.log
 D=~/yp_ann/data/step4

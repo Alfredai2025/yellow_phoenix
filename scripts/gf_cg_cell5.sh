@@ -11,7 +11,7 @@ DS=$REPO/data/step4_sift; GF=$REPO/data/step4/gf; V=$REPO/data/vibe
 REPS=${1:-4}
 BIN=/tmp/yp_cg_prep_target/release/gf_cg_prep_bench
 [ -x "$BIN" ] || {
-  cd "$REPO" && YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026" \
+  cd "$REPO" && YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD" \
     CARGO_TARGET_DIR=/tmp/yp_cg_prep_target cargo build --release --bin gf_cg_prep_bench || exit 1
 }
 exec "$BIN" "$GF/gf_sift_bq8_r32_l400_h2ssg_codes.u8" \

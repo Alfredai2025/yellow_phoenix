@@ -10,7 +10,7 @@
 # P27 kit: pre-flight ls of REAL files, per-run retries (3x, 5s), loud
 # banners, argv+protocol logged, nohup detachment, log per stage.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 G1=$L/b27_efedge_s1.log
 G2=$L/b27_efedge_s2.log

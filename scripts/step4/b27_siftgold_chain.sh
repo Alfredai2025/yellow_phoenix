@@ -35,7 +35,7 @@
 # R64 champion (they were recompiled 2026-10-21 08:45-09:06; the padded gates were banked
 # with the pre-NATIVEd binary) — recall must land in [0.85,0.92] at ef2048 nq1000 or halt.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 L=$REPO/logs
 M=$L/b27_siftgold_chain.log

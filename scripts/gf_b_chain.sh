@@ -8,7 +8,7 @@
 # restarts + done markers, LOUD failures only, pre-flight ls of REAL files +
 # >=9G disk floor, nohup-detached, per-chain log, trap EXIT. No caffeinate.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 ANN=/Users/mac/yp_ann
 REPO=/Users/mac/yellow_phoenix
 G=$ANN/logs

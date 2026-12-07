@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import os, time, pickle
-os.environ.setdefault('YP_GENESIS_PHRASE', 'yp_phoenix_2026')
+os.environ.setdefault('YP_GENESIS_PHRASE', 'YP_COMMUNITY_BUILD')
 
 import numpy as np
 import patch_aug17_v2

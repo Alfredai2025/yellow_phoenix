@@ -2,7 +2,7 @@
 # B21 DENSE-B (R=128 L=200 ALPHA=1.1 f32) build + tcoloc + gates. Disk freed to 23GB
 # during DENSE-A (iCloud eviction) -> B now fits (~9.5GB). P27 kit, detached.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 M=~/yp_ann/logs/b21b_chain.log
 D=~/yp_ann/data/step4

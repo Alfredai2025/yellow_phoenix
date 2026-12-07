@@ -6,7 +6,7 @@
 # This stage: 3 interleaved pairs each vs ef2048, identical protocol to s2.
 # Pre-registered before launch; NOT a new exploration branch.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 G=$L/b27_efedge_s2b.log
 D=~/yp_ann/data/step4

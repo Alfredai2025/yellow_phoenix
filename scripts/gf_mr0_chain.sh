@@ -24,7 +24,7 @@
 # builder's chain may be running). All timings SCOUT (M3; Xeon-equiv = /2.4);
 # counters/recall deterministic.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 G=/Users/mac/yp_ann/logs
 M=$G/gf_mr0_chain.log

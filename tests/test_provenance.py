@@ -39,7 +39,7 @@ def test_private_key_roundtrip_bytes():
 
 
 # ---------- shamir ----------
-SECRET = b"yp_phoenix_2026-genesis-seed"
+SECRET = b"YP_COMMUNITY_BUILD-genesis-seed"
 
 
 def test_split_reconstruct_all_combos():

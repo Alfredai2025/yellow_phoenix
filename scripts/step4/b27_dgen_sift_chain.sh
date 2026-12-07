@@ -23,7 +23,7 @@
 # top (markers skip finished stages), LOUD banners only, pre-flight ls of the
 # files that ACTUALLY exist, nohup-detached, NO caffeinate.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 L=$REPO/logs
 M=$L/b27_dgen_sift_chain.log

@@ -5,7 +5,7 @@
 # pair; then one gate warmup fires the built-in YPT2 tripwire (256 nodes).
 # P27 kit: per-stage retries, loud banners, completion markers, nohup-detached.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 M=$L/b22_gorder.log
 D=~/yp_ann/data/step4

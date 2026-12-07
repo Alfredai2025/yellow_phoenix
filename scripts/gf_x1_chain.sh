@@ -45,7 +45,7 @@ set -u
 # arm died between stages with NO record; cause never identified).
 M=/Users/mac/yp_ann/logs/gf_x1_chain.log
 trap 'echo "=== GF X1 CHAIN TRAP EXIT/SIGNAL (exit=$?) $(date) ===" >> "$M"' EXIT TERM INT HUP
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 G=/Users/mac/yp_ann/logs
 RUNS=$G/gf_x1_runs

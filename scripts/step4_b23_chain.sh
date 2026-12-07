@@ -4,7 +4,7 @@
 # P27 kit: per-stage retries, loud banners, completion markers, nohup-detached,
 # lid-close freeze-safe. Pre-registered in STEP4_STATE.md T5 (D2 HANDOFF).
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 M=~/yp_ann/logs/b23_chain.log
 D=~/yp_ann/data/step4

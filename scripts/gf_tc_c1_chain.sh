@@ -42,7 +42,7 @@
 set -u
 M=/Users/mac/yp_ann/logs/gf_tc_c1_chain.log
 trap 'echo "=== GF_TC C1 CHAIN TRAP EXIT/SIGNAL (exit=$?) $(date) ===" >> "$M"' EXIT TERM INT HUP
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 ANN=/Users/mac/yp_ann
 G=$ANN/logs

@@ -4,7 +4,7 @@
 # same-session adjacent. fetched_bytes per pop = the pre-registered volume
 # metric (3KB -> 1.5KB per single-block pop = the halving thesis).
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 S=$L/b23_sweep.log
 D=~/yp_ann/data/step4

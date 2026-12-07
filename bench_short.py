@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import os, time, numpy as np
 from collections import defaultdict
-os.environ.setdefault('YP_GENESIS_PHRASE', 'yp_phoenix_2026')
+os.environ.setdefault('YP_GENESIS_PHRASE', 'YP_COMMUNITY_BUILD')
 
 import yp_bridge
 

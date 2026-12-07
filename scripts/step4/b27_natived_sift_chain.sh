@@ -18,7 +18,7 @@
 # top (markers skip finished stages), LOUD banners, pre-flight ls, nohup
 # detached, NO caffeinate. Binaries in /tmp/yp_dgen_target (release).
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 REPO=/Users/mac/yellow_phoenix
 L=$REPO/logs
 M=$L/b27_natived_sift_chain.log

@@ -4,7 +4,7 @@
 # (would need ~9.5GB more; brief: build smaller ones only if short, note it).
 # All work in ~/yellow_phoenix (exclusive), commits LOCAL, no push.
 set -u
-export YP_GENESIS_PHRASE="yellow-phoenix-ann-benchmarks-2026"
+export YP_GENESIS_PHRASE="YP_COMMUNITY_BUILD"
 L=~/yp_ann/logs
 M=~/yp_ann/logs/b21_chain.log
 D=~/yp_ann/data/step4
