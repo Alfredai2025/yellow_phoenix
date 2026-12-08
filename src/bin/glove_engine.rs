@@ -1,0 +1,621 @@
+// glove_engine.rs — WRAPPER PHASE 1 (2026-12-02, pre-registered in
+// /data/glove_probe/WRAPPER_PHASE1_20261202.md): the ONE general engine
+// binary of the crown family — runtime N/D read from the data files, no
+// compile-time dataset constants.
+//
+//   n: from the YPFL graph header (load_graph). d: from est_meta.json
+//   (mu length); code row bytes = d/4 asserted against codes2bit.u8 size.
+//   d == 200 -> the existing parity-gated champion kernels (glove2_kernel,
+//   ZERO kernel edits). d != 200 -> a self-contained runtime-d scalar
+//   fallback walk (same protocol, unoptimized, labeled GENERIC-D; new
+//   datasets gate their own numbers).
+//
+// Data-dir convention (what the VIBE fit() writes):
+//   graph.ypfl  codes2bit.u8  dec_norm2.f32  est_meta.json  rot_P.f32
+//   payload.f32 (row-normalized; the exact-rerank basis)
+//   queries.f32 gt100.u32 (bench only)
+//   rot_queries.f64.bin / rot_qn2.f64.bin (OPTIONAL precomputed rotated
+//     queries — bench prefers them when present: bit-identical parity path)
+//   coloc2bit.bin via GLOVE_COLOC=<path> (optional per-edge colocation arm)
+//
+// Subcommands:
+//   bench <ef> <nq> <passes> [data_dir]  — glove_serve-compatible steady
+//     protocol + answer-fnv (the parity instrument; same recipe).
+//   serve [data_dir]                     — the crown serve protocol for the
+//     VIBE prepared-query hooks: env EF / K_OUT (default 100) / RERANK=1 +
+//     GLOVE_ROW64 / GLOVE_HEAP4 / GLOVE_COLOC / GLOVE_NO_HP / GLOVE_NO_PF;
+//     loop: read exactly d*4 bytes (one raw f32 query) from stdin, write
+//     K_OUT u32 LE ids to stdout, flush; stdin EOF = clean exit. The answer
+//     = exact-f32-reranked top-K of the walk pool (RERANK=1; the official
+//     basis — rerank is LOAD-BEARING, see COUNCIL_NIGHT_20261202.md).
+//     GLOVE_EVLOG=1 prints "EV <evals>" per query on stderr (gate driver).
+
+use std::fs;
+use std::time::Instant;
+
+use pams::glove2_kernel::{build_lv2, greedy2, greedy2_h4, greedy2c, greedy2c_h4, Coloc2, Kernel2, BYTES2};
+use pams::glove4_kernel::{advise_huge, load_graph, select_kern, set_hugepages, Graph, Kern, Visited, DQ};
+
+const FNV_OFF: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+fn read_f32_file(path: &str) -> Vec<f32> {
+    let raw = fs::read(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    raw.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()
+}
+
+/// Runtime-d est_meta parser (glove4_kernel::parse_meta asserts the const DQ;
+/// the general engine reads any d).
+fn parse_meta_dyn(path: &str) -> (Vec<f64>, Vec<f64>) {
+    let s = fs::read_to_string(path).expect("read est_meta");
+    let grab = |key: &str| -> Vec<f64> {
+        let k = format!("\"{}\"", key);
+        let i = s.find(&k).unwrap_or_else(|| panic!("meta missing {}", key));
+        let a = s[i..].find('[').unwrap() + i + 1;
+        let b = s[a..].find(']').unwrap() + a;
+        s[a..b].split(',').filter_map(|t| t.trim().parse::<f64>().ok()).collect()
+    };
+    let mu = grab("mu");
+    let sigma = grab("sigma");
+    assert_eq!(mu.len(), sigma.len(), "meta mu/sigma length mismatch");
+    (mu, sigma)
+}
+
+/// Rotation from rot_P.f32 (row-major d x d): qr[i] = sum_j P[i*d+j] * q[j],
+/// f64 accumulate — copied VERBATIM from glove_vibe.rs (the official-protocol
+/// runner) so serve-mode answers are bit-identical to the banked ones.
+/// qn2 = sequential sum of squares (same order as glove_vibe).
+struct Rot {
+    p: Option<Vec<f32>>, // None = identity (no rot_P.f32 in the data dir)
+    d: usize,
+}
+impl Rot {
+    fn apply(&self, q: &[f32]) -> (Vec<f64>, f64) {
+        let mut qr = vec![0f64; self.d];
+        match &self.p {
+            Some(p) => {
+                for i in 0..self.d {
+                    let mut acc = 0f64;
+                    for j in 0..self.d {
+                        acc += p[i * self.d + j] as f64 * q[j] as f64;
+                    }
+                    qr[i] = acc;
+                }
+            }
+            None => {
+                for i in 0..self.d {
+                    qr[i] = q[i] as f64;
+                }
+            }
+        }
+        let mut qn2 = 0f64;
+        for &v in qr.iter() {
+            qn2 += v * v;
+        }
+        (qr, qn2)
+    }
+}
+
+// ---------- GENERIC-D fallback walk (runtime d; scalar; same protocol) ----------
+// Used only when d != 200 (no tuned kernels). Protocol identical to
+// glove2_kernel::greedy2 (greedy best-first, ef-capped results, same
+// admission rule and eval counting) so any dataset gets correct answers;
+// speed is NOT the point of this arm (labeled GENERIC-D in every banner).
+struct DynKernel<'a> {
+    codes: &'a [u8], // n * (d/4)
+    dn2: &'a [f32],
+    lv: Vec<f64>,  // 4 * d, lv[level*d + dim]
+    lut: Vec<f64>, // d * 4, lut[dim*4 + level]
+    bytes: usize,  // d / 4
+}
+impl<'a> DynKernel<'a> {
+    fn new(codes: &'a [u8], dn2: &'a [f32], mu: &[f64], sigma: &[f64]) -> Self {
+        let d = mu.len();
+        const Z4: [f64; 4] = [-1.5, -0.5, 0.5, 1.5];
+        let mut lv = vec![0f64; 4 * d];
+        for l in 0..4 {
+            for dd in 0..d {
+                lv[l * d + dd] = mu[dd] + Z4[l] * sigma[dd];
+            }
+        }
+        DynKernel { codes, dn2, lv, lut: vec![0f64; d * 4], bytes: d / 4 }
+    }
+    fn prep(&mut self, qp: &[f64]) {
+        let d = self.lv.len() / 4;
+        for dd in 0..d {
+            let q = qp[dd];
+            for l in 0..4 {
+                self.lut[dd * 4 + l] = q * self.lv[l * d + dd];
+            }
+        }
+    }
+    #[inline]
+    fn key(&self, cand: u32, qn2: f64) -> f64 {
+        let c = &self.codes[cand as usize * self.bytes..cand as usize * self.bytes + self.bytes];
+        let mut dot = 0.0f64;
+        for j in 0..4 {
+            let sh = 6 - 2 * j;
+            for g in 0..self.bytes {
+                let b = (c[g] >> sh) & 3;
+                dot += self.lut[(4 * g + j) * 4 + b as usize];
+            }
+        }
+        qn2 + self.dn2[cand as usize] as f64 - 2.0 * dot
+    }
+}
+
+struct DynWalkOut {
+    pool: Vec<u32>,
+    pool_keys: Vec<f64>,
+    evals: u64,
+}
+
+fn greedy_dyn(
+    g: &Graph,
+    k: &DynKernel,
+    qn2: f64,
+    ef: usize,
+    visited: &mut Visited,
+) -> DynWalkOut {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let mut cand: BinaryHeap<Reverse<(u64, u32)>> = BinaryHeap::new(); // (ordmap key, id)
+    let mut res: BinaryHeap<(u64, u32)> = BinaryHeap::new(); // max-heap by (ordmap, id)
+    let ordmap = |x: f64| -> u64 {
+        let b = x.to_bits();
+        if (b as i64) < 0 { !b } else { b | (1u64 << 63) }
+    };
+    let k0 = k.key(g.medoid, qn2);
+    cand.push(Reverse((ordmap(k0), g.medoid)));
+    visited.set(g.medoid);
+    let mut evals = 0u64;
+    let mut fresh: Vec<u32> = Vec::with_capacity(64);
+    while let Some(Reverse((dck, c))) = cand.pop() {
+        if res.len() >= ef && dck > res.peek().unwrap().0 {
+            break;
+        }
+        res.push((dck, c));
+        if res.len() > ef {
+            res.pop();
+        }
+        let (s, e) = (g.off[c as usize] as usize, g.off[c as usize + 1] as usize);
+        if e > s {
+            fresh.clear();
+            for &nb in &g.to[s..e] {
+                if !visited.get(nb) {
+                    fresh.push(nb);
+                }
+            }
+            if !fresh.is_empty() {
+                fresh.sort_unstable();
+                fresh.dedup();
+                for &nb in fresh.iter() {
+                    visited.set(nb);
+                }
+                evals += fresh.len() as u64;
+                let thr = if res.len() >= ef { res.peek().unwrap().0 } else { u64::MAX };
+                for &nb in fresh.iter() {
+                    let kn = ordmap(k.key(nb, qn2));
+                    if res.len() < ef || kn < thr {
+                        cand.push(Reverse((kn, nb)));
+                    }
+                }
+            }
+        }
+    }
+    let mut keyed: Vec<(f64, u32)> = res
+        .iter()
+        .map(|&(m, id)| {
+            let b = if m & (1u64 << 63) != 0 { m & !(1u64 << 63) } else { !m };
+            (f64::from_bits(b), id)
+        })
+        .collect();
+    keyed.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    DynWalkOut {
+        pool: keyed.iter().map(|&(_, id)| id).collect(),
+        pool_keys: keyed.iter().map(|&(k, _)| k).collect(),
+        evals,
+    }
+}
+
+// ---------- shared loading ----------
+struct Engine {
+    g: Graph,
+    codes: Vec<u8>,
+    dn2: Vec<f32>,
+    mu: Vec<f64>,
+    sigma: Vec<f64>,
+    rot: Rot,
+    d: usize,
+    coloc: Option<Coloc2>,
+}
+
+fn load_engine(d: &str) -> Engine {
+    let g = {
+        let graw = fs::read(format!("{}/graph.ypfl", d)).expect("read graph.ypfl");
+        load_graph(&graw).expect("parse graph")
+    };
+    let codes = fs::read(format!("{}/codes2bit.u8", d)).expect("read codes2bit.u8");
+    let dn2 = read_f32_file(&format!("{}/dec_norm2.f32", d));
+    let (mu, sigma) = parse_meta_dyn(&format!("{}/est_meta.json", d));
+    let dim = mu.len();
+    assert_eq!(dim % 4, 0, "d must be a multiple of 4 (2-bit codec)");
+    assert_eq!(codes.len(), g.n * (dim / 4), "codes size != n * d/4");
+    assert_eq!(dn2.len(), g.n, "dn2 size != n");
+    let rot = {
+        let p = format!("{}/rot_P.f32", d);
+        if std::path::Path::new(&p).exists() {
+            let pm = read_f32_file(&p);
+            assert_eq!(pm.len(), dim * dim, "rot_P size != d*d");
+            Rot { p: Some(pm), d: dim }
+        } else {
+            eprintln!("[glove_engine] no rot_P.f32 — identity rotation");
+            Rot { p: None, d: dim }
+        }
+    };
+    let coloc = std::env::var("GLOVE_COLOC").ok().map(|p| {
+        let raw = fs::read(&p).expect("GLOVE_COLOC read");
+        let c = Coloc2::parse(raw, &g, &codes, &dn2).unwrap_or_else(|e| {
+            eprintln!("=== GLOVE_COLOC TRIPWIRE FAIL: {e} ===");
+            std::process::exit(2);
+        });
+        advise_huge(&c.raw);
+        eprintln!("[glove_engine] COLOC ARMED: {} ({}MB, k={}, tripwire PASSED)", p, c.raw.len() >> 20, c.k);
+        c
+    });
+    advise_huge(&codes);
+    advise_huge(&dn2);
+    eprintln!(
+        "[glove_engine] loaded: n={} d={} edges={} medoid={} (runtime N/D from data files)",
+        g.n,
+        dim,
+        g.to.len(),
+        g.medoid
+    );
+    Engine { g, codes, dn2, mu, sigma, rot, d: dim, coloc }
+}
+
+// ---------- bench mode (glove_serve-compatible; the parity instrument) ----------
+fn bench(ef: usize, nq_req: usize, passes: usize, d: &str) {
+    let hp = std::env::var("GLOVE_NO_HP").map(|v| v != "1").unwrap_or(true);
+    let pf = std::env::var("GLOVE_NO_PF").map(|v| v != "1").unwrap_or(true);
+    set_hugepages(hp);
+    let row64 = std::env::var("GLOVE_ROW64").map(|v| v == "1").unwrap_or(false);
+    let heap4 = std::env::var("GLOVE_HEAP4").map(|v| v == "1").unwrap_or(false);
+    let kern: Kern = select_kern();
+    let e = load_engine(d);
+    let fast = e.d == DQ;
+    eprintln!(
+        "[glove_engine] bench ef={} nq={} passes={} kernel={} hp={} pf={} row64={} heap4={} coloc={} path={}",
+        ef, nq_req, passes, kern.name(), hp, pf, row64, heap4,
+        e.coloc.is_some(),
+        if fast { "d200-tuned" } else { "GENERIC-D" }
+    );
+
+    // queries: prefer the precomputed rotated pair (bit-identical parity
+    // path); else rotate raw queries on the fly.
+    let rotq_path = format!("{}/rot_queries.f64.bin", d);
+    let rotqn2_path = format!("{}/rot_qn2.f64.bin", d);
+    let (queries, qn2s): (Vec<Vec<f64>>, Vec<f64>) = if std::path::Path::new(&rotq_path).exists() {
+        let qraw = fs::read(&rotq_path).expect("rot queries");
+        let qn2raw = fs::read(&rotqn2_path).expect("rot qn2");
+        let nq_total = qraw.len() / (e.d * 8);
+        eprintln!("[glove_engine] using PRECOMPUTED rotated queries ({} total)", nq_total);
+        let qs = (0..nq_total)
+            .map(|qi| {
+                (0..e.d)
+                    .map(|j| f64::from_le_bytes(qraw[(qi * e.d + j) * 8..(qi * e.d + j) * 8 + 8].try_into().unwrap()))
+                    .collect()
+            })
+            .collect();
+        let ns = (0..nq_total)
+            .map(|qi| f64::from_le_bytes(qn2raw[qi * 8..qi * 8 + 8].try_into().unwrap()))
+            .collect();
+        (qs, ns)
+    } else {
+        let qraw = read_f32_file(&format!("{}/queries.f32", d));
+        let nq_total = qraw.len() / e.d;
+        eprintln!("[glove_engine] rotating {} raw queries on the fly", nq_total);
+        let mut qs = Vec::with_capacity(nq_total);
+        let mut ns = Vec::with_capacity(nq_total);
+        for qi in 0..nq_total {
+            let (qr, qn2) = e.rot.apply(&qraw[qi * e.d..(qi + 1) * e.d]);
+            qs.push(qr);
+            ns.push(qn2);
+        }
+        (qs, ns)
+    };
+    let gtraw = fs::read(format!("{}/gt100.u32", d)).expect("gt100");
+    let nq = nq_req.min(queries.len());
+
+    // kernels (d==200 fast path mirrors glove_serve exactly)
+    let codes64: Option<Vec<u8>> = if fast && row64 && e.coloc.is_none() {
+        let mut v = vec![0u8; e.g.n * 64];
+        for i in 0..e.g.n {
+            v[i * 64..i * 64 + BYTES2].copy_from_slice(&e.codes[i * BYTES2..(i + 1) * BYTES2]);
+            v[i * 64 + BYTES2..i * 64 + BYTES2 + 4].copy_from_slice(&e.dn2[i].to_le_bytes());
+        }
+        advise_huge(&v);
+        Some(v)
+    } else {
+        None
+    };
+    let mut k2 = if fast && codes64.is_none() {
+        Some(Kernel2::<BYTES2, false>::new(&e.codes, &e.dn2, build_lv2(&e.mu, &e.sigma)))
+    } else {
+        None
+    };
+    let mut k2p = codes64
+        .as_ref()
+        .map(|c| Kernel2::<64, true>::new(c, &e.dn2, build_lv2(&e.mu, &e.sigma)));
+    let mut kdyn = if !fast {
+        Some(DynKernel::new(&e.codes, &e.dn2, &e.mu, &e.sigma))
+    } else {
+        None
+    };
+    let mut visited = Visited::new(e.g.n);
+
+    let mut ans_fnv: u64 = FNV_OFF;
+    let (mut wall_meas, mut evals_meas, mut rec_meas, mut n_meas) = (0.0f64, 0u64, 0.0f64, 0usize);
+    for pass in 1..=passes {
+        let measured = passes >= 2 && pass > 1;
+        let t0 = Instant::now();
+        let (mut rec_sum, mut evals_sum) = (0.0f64, 0u64);
+        for qi in 0..nq {
+            let qp = &queries[qi];
+            let qn2 = qn2s[qi];
+            let (pool, pool_keys_unused, ev): (Vec<u32>, Vec<f64>, u64) = if !fast {
+                let k = kdyn.as_mut().unwrap();
+                k.prep(qp);
+                visited.clear();
+                let w = greedy_dyn(&e.g, k, qn2, ef, &mut visited);
+                (w.pool, w.pool_keys, w.evals)
+            } else if let Some(cl) = e.coloc.as_ref() {
+                let k = k2.as_mut().unwrap();
+                k.prep(qp);
+                visited.clear();
+                let w = if heap4 {
+                    greedy2c_h4(&e.g, k, cl, qn2, ef, &mut visited, kern, pf)
+                } else {
+                    greedy2c(&e.g, k, cl, qn2, ef, &mut visited, kern, pf)
+                };
+                (w.pool, w.pool_keys, w.evals)
+            } else if let Some(k) = k2.as_mut() {
+                k.prep(qp);
+                visited.clear();
+                let w = if heap4 {
+                    greedy2_h4(&e.g, k, qn2, ef, &mut visited, kern, pf)
+                } else {
+                    greedy2(&e.g, k, qn2, ef, &mut visited, kern, pf)
+                };
+                (w.pool, w.pool_keys, w.evals)
+            } else {
+                let k = k2p.as_mut().unwrap();
+                k.prep(qp);
+                visited.clear();
+                let w = if heap4 {
+                    greedy2_h4(&e.g, k, qn2, ef, &mut visited, kern, pf)
+                } else {
+                    greedy2(&e.g, k, qn2, ef, &mut visited, kern, pf)
+                };
+                (w.pool, w.pool_keys, w.evals)
+            };
+            let _ = pool_keys_unused;
+            let gt: Vec<u32> = (0..100)
+                .map(|j| u32::from_le_bytes(gtraw[(qi * 100 + j) * 4..(qi * 100 + j) * 4 + 4].try_into().unwrap()))
+                .collect();
+            let hits = pool.iter().filter(|id| gt.contains(id)).count();
+            rec_sum += hits as f64 / 100.0;
+            evals_sum += ev;
+            {
+                let mut ids = pool.clone();
+                ids.sort_unstable();
+                for &id in ids.iter() {
+                    ans_fnv ^= id as u64;
+                    ans_fnv = ans_fnv.wrapping_mul(FNV_PRIME);
+                }
+                ans_fnv ^= ev;
+                ans_fnv = ans_fnv.wrapping_mul(FNV_PRIME);
+                ans_fnv ^= hits as u64;
+                ans_fnv = ans_fnv.wrapping_mul(FNV_PRIME);
+            }
+        }
+        let dt = t0.elapsed().as_secs_f64();
+        if measured {
+            wall_meas += dt;
+            evals_meas += evals_sum;
+            rec_meas += rec_sum;
+            n_meas += 1;
+            println!(
+                "[glove_engine] pass {}/{}: R@100={:.5} evals={:.0} ({:.1}s)",
+                pass, passes, rec_sum / nq as f64, evals_sum as f64 / nq as f64, dt
+            );
+        } else {
+            println!("[glove_engine] pass {}/{} WARM: {}q in {:.1}s (excluded)", pass, passes, nq, dt);
+        }
+    }
+    println!("[glove_engine] answer-fnv={:016x} (FNV-1a over sorted pool ids + evals + hits, all passes)", ans_fnv);
+    if n_meas > 0 {
+        let qps = (nq * n_meas) as f64 / wall_meas;
+        let ns_per_eval = wall_meas * 1e9 / evals_meas as f64;
+        println!(
+            "[glove_engine] STEADY ef={}: qps={:.1} ns/eval={:.1} R@100={:.5} evals={:.0} (passes 2..{}, nq={}, 1 thread)",
+            ef, qps, ns_per_eval, rec_meas / (nq * n_meas) as f64,
+            evals_meas as f64 / (nq * n_meas) as f64, passes, nq
+        );
+    }
+}
+
+// ---------- serve mode (crown serve protocol; VIBE prepared-query hooks) ----------
+fn serve(d: &str) {
+    use std::io::{Read, Write};
+    let hp = std::env::var("GLOVE_NO_HP").map(|v| v != "1").unwrap_or(true);
+    let pf = std::env::var("GLOVE_NO_PF").map(|v| v != "1").unwrap_or(true);
+    set_hugepages(hp);
+    let ef: usize = std::env::var("EF").ok().and_then(|v| v.parse().ok()).unwrap_or(256);
+    let k_out: usize = std::env::var("K_OUT").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
+    let rerank = std::env::var("RERANK").ok().as_deref() == Some("1");
+    let evlog = std::env::var("GLOVE_EVLOG").ok().as_deref() == Some("1");
+    let row64 = std::env::var("GLOVE_ROW64").map(|v| v == "1").unwrap_or(false);
+    let heap4 = std::env::var("GLOVE_HEAP4").map(|v| v == "1").unwrap_or(false);
+    let kern: Kern = select_kern();
+    let e = load_engine(d);
+    let fast = e.d == DQ;
+    // rerank payload: mmap (the exact f32 basis; raw space = normalized train)
+    let payload: Option<memmap2::Mmap> = if rerank {
+        let f = fs::File::open(format!("{}/payload.f32", d)).expect("payload.f32 (RERANK=1 needs it)");
+        let m = unsafe { memmap2::Mmap::map(&f).expect("mmap payload") };
+        assert_eq!(m.len(), e.g.n * e.d * 4, "payload size != n*d*4");
+        Some(m)
+    } else {
+        None
+    };
+    let codes64: Option<Vec<u8>> = if fast && row64 && e.coloc.is_none() {
+        let mut v = vec![0u8; e.g.n * 64];
+        for i in 0..e.g.n {
+            v[i * 64..i * 64 + BYTES2].copy_from_slice(&e.codes[i * BYTES2..(i + 1) * BYTES2]);
+            v[i * 64 + BYTES2..i * 64 + BYTES2 + 4].copy_from_slice(&e.dn2[i].to_le_bytes());
+        }
+        advise_huge(&v);
+        Some(v)
+    } else {
+        None
+    };
+    let mut k2 = if fast && codes64.is_none() {
+        Some(Kernel2::<BYTES2, false>::new(&e.codes, &e.dn2, build_lv2(&e.mu, &e.sigma)))
+    } else {
+        None
+    };
+    let mut k2p = codes64
+        .as_ref()
+        .map(|c| Kernel2::<64, true>::new(c, &e.dn2, build_lv2(&e.mu, &e.sigma)));
+    let mut kdyn = if !fast {
+        Some(DynKernel::new(&e.codes, &e.dn2, &e.mu, &e.sigma))
+    } else {
+        None
+    };
+    let mut visited = Visited::new(e.g.n);
+
+    let sin_h = std::io::stdin();
+    let mut sin = sin_h.lock();
+    let sout_h = std::io::stdout();
+    let mut sout = std::io::BufWriter::new(sout_h.lock());
+    let mut buf = vec![0u8; e.d * 4];
+    eprintln!(
+        "[glove_engine] serve: ready (ef={}, k={}, rerank={}, d={}, path={}, arms: row64={} heap4={} coloc={})",
+        ef, k_out, rerank, e.d,
+        if fast { "d200-tuned" } else { "GENERIC-D" },
+        row64, heap4, e.coloc.is_some()
+    );
+    loop {
+        if sin.read_exact(&mut buf).is_err() {
+            break;
+        }
+        let rq: Vec<f32> = buf.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        // rotate + prep + walk (rotate VERBATIM glove_vibe — bit-identical keys)
+        let (qr, qn2) = e.rot.apply(&rq);
+        let (pool, pool_keys, ev): (Vec<u32>, Vec<f64>, u64) = if !fast {
+            let k = kdyn.as_mut().unwrap();
+            k.prep(&qr);
+            visited.clear();
+            let w = greedy_dyn(&e.g, k, qn2, ef, &mut visited);
+            (w.pool, w.pool_keys, w.evals)
+        } else if let Some(cl) = e.coloc.as_ref() {
+            let k = k2.as_mut().unwrap();
+            k.prep(&qr);
+            visited.clear();
+            let w = if heap4 {
+                greedy2c_h4(&e.g, k, cl, qn2, ef, &mut visited, kern, pf)
+            } else {
+                greedy2c(&e.g, k, cl, qn2, ef, &mut visited, kern, pf)
+            };
+            (w.pool, w.pool_keys, w.evals)
+        } else if let Some(k) = k2.as_mut() {
+            k.prep(&qr);
+            visited.clear();
+            let w = if heap4 {
+                greedy2_h4(&e.g, k, qn2, ef, &mut visited, kern, pf)
+            } else {
+                greedy2(&e.g, k, qn2, ef, &mut visited, kern, pf)
+            };
+            (w.pool, w.pool_keys, w.evals)
+        } else {
+            let k = k2p.as_mut().unwrap();
+            k.prep(&qr);
+            visited.clear();
+            let w = if heap4 {
+                greedy2_h4(&e.g, k, qn2, ef, &mut visited, kern, pf)
+            } else {
+                greedy2(&e.g, k, qn2, ef, &mut visited, kern, pf)
+            };
+            (w.pool, w.pool_keys, w.evals)
+        };
+        if evlog {
+            eprintln!("EV {}", ev);
+        }
+        // answer: exact-f32-reranked top-K (RERANK=1, the official basis) or
+        // est-key top-K (informational only — fails the floor, see council).
+        let mut ids: Vec<u32> = if let Some(pl) = payload.as_ref() {
+            let mut scored: Vec<(f32, u32)> = Vec::with_capacity(pool.len());
+            for &id in pool.iter() {
+                let base = id as usize * e.d * 4;
+                // SAFETY: mmap len asserted == n*d*4, id < n (walk invariant);
+                // rows 4B-aligned (d*4 stride), file is f32 LE on an LE host.
+                let row: &[f32] = unsafe {
+                    std::slice::from_raw_parts(pl.as_ptr().add(base) as *const f32, e.d)
+                };
+                let mut s = 0f32;
+                for j in 0..e.d {
+                    let df = row[j] - rq[j];
+                    s += df * df;
+                }
+                scored.push((s, id));
+            }
+            let take = k_out.min(scored.len());
+            let mut idx: Vec<usize> = (0..scored.len()).collect();
+            idx.select_nth_unstable_by(take - 1, |&a, &b| scored[a].0.total_cmp(&scored[b].0));
+            idx.truncate(take);
+            idx.iter().map(|&i| scored[i].1).collect()
+        } else {
+            let take = k_out.min(pool.len());
+            let mut idx: Vec<usize> = (0..pool.len()).collect();
+            idx.select_nth_unstable_by(take - 1, |&a, &b| pool_keys[a].total_cmp(&pool_keys[b]));
+            idx.truncate(take);
+            idx.iter().map(|&i| pool[i]).collect()
+        };
+        // frame guarantee: always exactly K_OUT ids on the pipe (pad u32::MAX)
+        while ids.len() < k_out {
+            ids.push(u32::MAX);
+        }
+        for &v in ids.iter().take(k_out) {
+            sout.write_all(&v.to_le_bytes()).unwrap();
+        }
+        sout.flush().unwrap();
+    }
+    eprintln!("[glove_engine] serve: stdin EOF — clean exit");
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    if a.len() < 2 {
+        eprintln!("usage: {} <bench|serve> ...  (see file header)", a[0]);
+        std::process::exit(2);
+    }
+    match a[1].as_str() {
+        "bench" => {
+            let ef: usize = a.get(2).expect("ef").parse().expect("ef");
+            let nq: usize = a.get(3).expect("nq").parse().expect("nq");
+            let passes: usize = a.get(4).expect("passes").parse().expect("passes");
+            let d = a.get(5).map(|s| s.as_str()).unwrap_or("/data/glove_probe/vibe_data");
+            bench(ef, nq, passes, d);
+        }
+        "serve" => {
+            let d = a.get(2).map(|s| s.as_str()).unwrap_or("/data/glove_probe/vibe_data");
+            serve(d);
+        }
+        other => {
+            eprintln!("unknown subcommand {:?} (bench|serve)", other);
+            std::process::exit(2);
+        }
+    }
+}

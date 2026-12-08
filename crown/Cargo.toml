@@ -1,0 +1,11 @@
+[package]
+name = "crown"
+version = "0.1.0"
+edition = "2021"
+description = "RULING V crown phase-1: yahoo-minilm-384 walk engine port. Standalone; reads probes/crown_t data read-only; no engine imports."
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+
+[dependencies]
