@@ -67,7 +67,7 @@ class DatabaseHealthSensor(Sensor):
             })
             return findings
         try:
-            conn = sqlite3.connect(str(db_path), timeout=3.0)
+            conn = sqlite3.connect(str(db_path), timeout=2.0)
             result = conn.execute("PRAGMA integrity_check").fetchone()[0]
             conn.close()
             if result != "ok":
@@ -103,7 +103,7 @@ class DatabaseHealthSensor(Sensor):
             "idx_learnings_pattern",
         }
         try:
-            conn = sqlite3.connect(str(db_path), timeout=3.0)
+            conn = sqlite3.connect(str(db_path), timeout=2.0)
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
             conn.close()
@@ -186,7 +186,7 @@ class DatabaseHealthSensor(Sensor):
         absolute threshold.
         """
         try:
-            conn = sqlite3.connect(str(db_path), timeout=3.0)
+            conn = sqlite3.connect(str(db_path), timeout=2.0)
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "papers" not in tables:
                 conn.close()
