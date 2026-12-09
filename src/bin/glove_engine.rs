@@ -499,7 +499,7 @@ impl Walker {
                 v[i * 64 + BYTES2..i * 64 + BYTES2 + 4].copy_from_slice(&e.dn2[i].to_le_bytes());
             }
             advise_huge(&v);
-            Some(Box::leak(v))
+            Some(Box::leak(Box::new(v)))
         } else {
             None
         };
@@ -595,7 +595,7 @@ impl Walker {
         } else {
             let take = k_out.min(pool.len());
             let mut idx: Vec<usize> = (0..pool.len()).collect();
-            idx.select_nth_unstable_by(take - 1, |&a, &b| pool_keys[a].total_cmp(&pool_keys[b].0));
+            idx.select_nth_unstable_by(take - 1, |&a, &b| pool_keys[a].total_cmp(&pool_keys[b]));
             idx.truncate(take);
             idx.iter().map(|&i| pool[i]).collect()
         };
