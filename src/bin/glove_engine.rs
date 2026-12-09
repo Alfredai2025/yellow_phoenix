@@ -446,107 +446,123 @@ fn bench(ef: usize, nq_req: usize, passes: usize, d: &str) {
     }
 }
 
-// ---------- serve mode (crown serve protocol; VIBE prepared-query hooks) ----------
-fn serve(d: &str) {
-    use std::io::{Read, Write};
-    let hp = std::env::var("GLOVE_NO_HP").map(|v| v != "1").unwrap_or(true);
-    let pf = std::env::var("GLOVE_NO_PF").map(|v| v != "1").unwrap_or(true);
-    set_hugepages(hp);
-    let ef: usize = std::env::var("EF").ok().and_then(|v| v.parse().ok()).unwrap_or(256);
-    let k_out: usize = std::env::var("K_OUT").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
-    let rerank = std::env::var("RERANK").ok().as_deref() == Some("1");
-    let evlog = std::env::var("GLOVE_EVLOG").ok().as_deref() == Some("1");
-    let row64 = std::env::var("GLOVE_ROW64").map(|v| v == "1").unwrap_or(false);
-    let heap4 = std::env::var("GLOVE_HEAP4").map(|v| v == "1").unwrap_or(false);
-    let kern: Kern = select_kern();
-    let e = load_engine(d);
-    let fast = e.d == DQ;
-    // rerank payload: mmap (the exact f32 basis; raw space = normalized train)
-    let payload: Option<memmap2::Mmap> = if rerank {
-        let f = fs::File::open(format!("{}/payload.f32", d)).expect("payload.f32 (RERANK=1 needs it)");
-        let m = unsafe { memmap2::Mmap::map(&f).expect("mmap payload") };
-        assert_eq!(m.len(), e.g.n * e.d * 4, "payload size != n*d*4");
-        Some(m)
-    } else {
-        None
-    };
-    let codes64: Option<Vec<u8>> = if fast && row64 && e.coloc.is_none() {
-        let mut v = vec![0u8; e.g.n * 64];
-        for i in 0..e.g.n {
-            v[i * 64..i * 64 + BYTES2].copy_from_slice(&e.codes[i * BYTES2..(i + 1) * BYTES2]);
-            v[i * 64 + BYTES2..i * 64 + BYTES2 + 4].copy_from_slice(&e.dn2[i].to_le_bytes());
-        }
-        advise_huge(&v);
-        Some(v)
-    } else {
-        None
-    };
-    let mut k2 = if fast && codes64.is_none() {
-        Some(Kernel2::<BYTES2, false>::new(&e.codes, &e.dn2, build_lv2(&e.mu, &e.sigma)))
-    } else {
-        None
-    };
-    let mut k2p = codes64
-        .as_ref()
-        .map(|c| Kernel2::<64, true>::new(c, &e.dn2, build_lv2(&e.mu, &e.sigma)));
-    let mut kdyn = if !fast {
-        Some(DynKernel::new(&e.codes, &e.dn2, &e.mu, &e.sigma))
-    } else {
-        None
-    };
-    let mut visited = Visited::new(e.g.n);
+// ---------- shared walker (2026-12-09 socket refactor) ----------
+// The walk code inside Walker::query is VERBATIM from the old serve() loop —
+// same rotate, same 4-arm kernel dispatch, same rerank answer, same padding.
+// Walker owns ALL mutable per-query state, so a single worker thread running
+// query() is the only safe (and only needed — single-core design) executor.
+// Engine/codes64 are Box::leak'd to 'static so kernels can live in the struct.
+struct Walker {
+    ef: usize,
+    k_out: usize,
+    evlog: bool,
+    kern: Kern,
+    heap4: bool,
+    pf: bool,
+    e: &'static Engine,
+    fast: bool,
+    payload: Option<memmap2::Mmap>,
+    codes64: Option<&'static [u8]>,
+    k2: Option<Kernel2<'static, BYTES2, false>>,
+    k2p: Option<Kernel2<'static, 64, true>>,
+    kdyn: Option<DynKernel<'static>>,
+    visited: Visited,
+}
 
-    let sin_h = std::io::stdin();
-    let mut sin = sin_h.lock();
-    let sout_h = std::io::stdout();
-    let mut sout = std::io::BufWriter::new(sout_h.lock());
-    let mut buf = vec![0u8; e.d * 4];
-    eprintln!(
-        "[glove_engine] serve: ready (ef={}, k={}, rerank={}, d={}, path={}, arms: row64={} heap4={} coloc={})",
-        ef, k_out, rerank, e.d,
-        if fast { "d200-tuned" } else { "GENERIC-D" },
-        row64, heap4, e.coloc.is_some()
-    );
-    loop {
-        if sin.read_exact(&mut buf).is_err() {
-            break;
-        }
-        let rq: Vec<f32> = buf.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+impl Walker {
+    fn new(d: &str) -> Walker {
+        let hp = std::env::var("GLOVE_NO_HP").map(|v| v != "1").unwrap_or(true);
+        let pf = std::env::var("GLOVE_NO_PF").map(|v| v != "1").unwrap_or(true);
+        set_hugepages(hp);
+        let ef: usize = std::env::var("EF").ok().and_then(|v| v.parse().ok()).unwrap_or(256);
+        let k_out: usize = std::env::var("K_OUT").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
+        let rerank = std::env::var("RERANK").ok().as_deref() == Some("1");
+        let evlog = std::env::var("GLOVE_EVLOG").ok().as_deref() == Some("1");
+        let row64 = std::env::var("GLOVE_ROW64").map(|v| v == "1").unwrap_or(false);
+        let heap4 = std::env::var("GLOVE_HEAP4").map(|v| v == "1").unwrap_or(false);
+        let kern: Kern = select_kern();
+        let e: &'static Engine = Box::leak(Box::new(load_engine(d)));
+        let fast = e.d == DQ;
+        // rerank payload: mmap (the exact f32 basis; raw space = normalized train)
+        let payload: Option<memmap2::Mmap> = if rerank {
+            let f = fs::File::open(format!("{}/payload.f32", d)).expect("payload.f32 (RERANK=1 needs it)");
+            let m = unsafe { memmap2::Mmap::map(&f).expect("mmap payload") };
+            assert_eq!(m.len(), e.g.n * e.d * 4, "payload size != n*d*4");
+            Some(m)
+        } else {
+            None
+        };
+        let codes64: Option<&'static [u8]> = if fast && row64 && e.coloc.is_none() {
+            let mut v = vec![0u8; e.g.n * 64];
+            for i in 0..e.g.n {
+                v[i * 64..i * 64 + BYTES2].copy_from_slice(&e.codes[i * BYTES2..(i + 1) * BYTES2]);
+                v[i * 64 + BYTES2..i * 64 + BYTES2 + 4].copy_from_slice(&e.dn2[i].to_le_bytes());
+            }
+            advise_huge(&v);
+            Some(Box::leak(v))
+        } else {
+            None
+        };
+        let k2 = if fast && codes64.is_none() {
+            Some(Kernel2::<BYTES2, false>::new(&e.codes, &e.dn2, build_lv2(&e.mu, &e.sigma)))
+        } else {
+            None
+        };
+        let k2p = codes64.map(|c| Kernel2::<64, true>::new(c, &e.dn2, build_lv2(&e.mu, &e.sigma)));
+        let kdyn = if !fast {
+            Some(DynKernel::new(&e.codes, &e.dn2, &e.mu, &e.sigma))
+        } else {
+            None
+        };
+        let visited = Visited::new(e.g.n);
+        Walker { ef, k_out, evlog, kern, heap4, pf, e, fast, payload, codes64, k2, k2p, kdyn, visited }
+    }
+
+    fn dim(&self) -> usize {
+        self.e.d
+    }
+
+    /// one raw f32 query in, exactly k_out ids out (u32::MAX padding).
+    /// VERBATIM walk from the 2026-12-02 serve protocol (byte-identical answers).
+    fn query(&mut self, rq: &[f32]) -> Vec<u32> {
+        let (ef, k_out, evlog, kern, heap4, pf) =
+            (self.ef, self.k_out, self.evlog, self.kern, self.heap4, self.pf);
+        let e = self.e;
         // rotate + prep + walk (rotate VERBATIM glove_vibe — bit-identical keys)
-        let (qr, qn2) = e.rot.apply(&rq);
-        let (pool, pool_keys, ev): (Vec<u32>, Vec<f64>, u64) = if !fast {
-            let k = kdyn.as_mut().unwrap();
+        let (qr, qn2) = e.rot.apply(rq);
+        let (pool, pool_keys, ev): (Vec<u32>, Vec<f64>, u64) = if !self.fast {
+            let k = self.kdyn.as_mut().unwrap();
             k.prep(&qr);
-            visited.clear();
-            let w = greedy_dyn(&e.g, k, qn2, ef, &mut visited);
+            self.visited.clear();
+            let w = greedy_dyn(&e.g, k, qn2, ef, &mut self.visited);
             (w.pool, w.pool_keys, w.evals)
         } else if let Some(cl) = e.coloc.as_ref() {
-            let k = k2.as_mut().unwrap();
+            let k = self.k2.as_mut().unwrap();
             k.prep(&qr);
-            visited.clear();
+            self.visited.clear();
             let w = if heap4 {
-                greedy2c_h4(&e.g, k, cl, qn2, ef, &mut visited, kern, pf)
+                greedy2c_h4(&e.g, k, cl, qn2, ef, &mut self.visited, kern, pf)
             } else {
-                greedy2c(&e.g, k, cl, qn2, ef, &mut visited, kern, pf)
+                greedy2c(&e.g, k, cl, qn2, ef, &mut self.visited, kern, pf)
             };
             (w.pool, w.pool_keys, w.evals)
-        } else if let Some(k) = k2.as_mut() {
+        } else if let Some(k) = self.k2.as_mut() {
             k.prep(&qr);
-            visited.clear();
+            self.visited.clear();
             let w = if heap4 {
-                greedy2_h4(&e.g, k, qn2, ef, &mut visited, kern, pf)
+                greedy2_h4(&e.g, k, qn2, ef, &mut self.visited, kern, pf)
             } else {
-                greedy2(&e.g, k, qn2, ef, &mut visited, kern, pf)
+                greedy2(&e.g, k, qn2, ef, &mut self.visited, kern, pf)
             };
             (w.pool, w.pool_keys, w.evals)
         } else {
-            let k = k2p.as_mut().unwrap();
+            let k = self.k2p.as_mut().unwrap();
             k.prep(&qr);
-            visited.clear();
+            self.visited.clear();
             let w = if heap4 {
-                greedy2_h4(&e.g, k, qn2, ef, &mut visited, kern, pf)
+                greedy2_h4(&e.g, k, qn2, ef, &mut self.visited, kern, pf)
             } else {
-                greedy2(&e.g, k, qn2, ef, &mut visited, kern, pf)
+                greedy2(&e.g, k, qn2, ef, &mut self.visited, kern, pf)
             };
             (w.pool, w.pool_keys, w.evals)
         };
@@ -555,7 +571,7 @@ fn serve(d: &str) {
         }
         // answer: exact-f32-reranked top-K (RERANK=1, the official basis) or
         // est-key top-K (informational only — fails the floor, see council).
-        let mut ids: Vec<u32> = if let Some(pl) = payload.as_ref() {
+        let mut ids: Vec<u32> = if let Some(pl) = self.payload.as_ref() {
             let mut scored: Vec<(f32, u32)> = Vec::with_capacity(pool.len());
             for &id in pool.iter() {
                 let base = id as usize * e.d * 4;
@@ -579,7 +595,7 @@ fn serve(d: &str) {
         } else {
             let take = k_out.min(pool.len());
             let mut idx: Vec<usize> = (0..pool.len()).collect();
-            idx.select_nth_unstable_by(take - 1, |&a, &b| pool_keys[a].total_cmp(&pool_keys[b]));
+            idx.select_nth_unstable_by(take - 1, |&a, &b| pool_keys[a].total_cmp(&pool_keys[b].0));
             idx.truncate(take);
             idx.iter().map(|&i| pool[i]).collect()
         };
@@ -587,7 +603,42 @@ fn serve(d: &str) {
         while ids.len() < k_out {
             ids.push(u32::MAX);
         }
-        for &v in ids.iter().take(k_out) {
+        ids
+    }
+}
+
+// ---------- serve mode (crown serve protocol; VIBE prepared-query hooks) ----------
+// Subcommands:
+//   serve [data_dir]        — stdin/stdout pipe protocol (UNCHANGED protocol).
+//   serve-socket [data_dir] — one engine process, many local clients over a
+//     unix socket (GLOVE_SOCK, default /tmp/glove_engine.sock). Conn threads
+//     queue raw queries; ONE worker thread runs Walker::query (the kernel
+//     state is per-query mutable, and the engine is single-core by design —
+//     queueing is the honest concurrency semantics). GLOVE_IDLE_EXIT secs of
+//     empty queue => clean exit (default 900) so stale servers self-reap.
+//     Born 2026-12-09 as the VectorDBBench OOM fix: N worker processes used
+//     to spawn N full engine copies (N x 3.1GB > 32GB RAM -> OOM kills).
+fn serve(d: &str) {
+    use std::io::{Read, Write};
+    let mut w = Walker::new(d);
+    eprintln!(
+        "[glove_engine] serve: ready (ef={}, k={}, rerank={}, d={}, path={}, arms: row64={} heap4={} coloc={})",
+        w.ef, w.k_out, w.payload.is_some(), w.e.d,
+        if w.fast { "d200-tuned" } else { "GENERIC-D" },
+        w.codes64.is_some(), w.heap4, w.e.coloc.is_some()
+    );
+    let sin_h = std::io::stdin();
+    let mut sin = sin_h.lock();
+    let sout_h = std::io::stdout();
+    let mut sout = std::io::BufWriter::new(sout_h.lock());
+    let mut buf = vec![0u8; w.dim() * 4];
+    loop {
+        if sin.read_exact(&mut buf).is_err() {
+            break;
+        }
+        let rq: Vec<f32> = buf.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        let ids = w.query(&rq);
+        for &v in ids.iter().take(w.k_out) {
             sout.write_all(&v.to_le_bytes()).unwrap();
         }
         sout.flush().unwrap();
@@ -595,10 +646,109 @@ fn serve(d: &str) {
     eprintln!("[glove_engine] serve: stdin EOF — clean exit");
 }
 
+// ---------- serve-socket mode (many clients, one engine; 2026-12-09) ----------
+type SockQ = std::sync::Arc<(
+    std::sync::Mutex<SockQueue>,
+    std::sync::Condvar,
+)>;
+
+struct SockQueue {
+    inner: std::collections::VecDeque<(Vec<f32>, std::sync::mpsc::Sender<Vec<u32>>)>,
+    last_work: std::time::Instant,
+}
+
+fn sock_conn(mut s: std::os::unix::net::UnixStream, q: SockQ, dim: usize, k_out: usize) {
+    use std::io::{Read, Write};
+    let mut buf = vec![0u8; dim * 4];
+    loop {
+        if s.read_exact(&mut buf).is_err() {
+            break; // client gone
+        }
+        let rq: Vec<f32> = buf.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u32>>();
+        {
+            let mut g = q.0.lock().unwrap();
+            g.inner.push_back((rq, tx));
+            q.1.notify_one();
+        }
+        match rx.recv() {
+            Ok(ids) => {
+                let mut out = Vec::with_capacity(k_out * 4);
+                for &v in ids.iter().take(k_out) {
+                    out.extend_from_slice(&v.to_le_bytes());
+                }
+                if s.write_all(&out).is_err() {
+                    break;
+                }
+                let _ = s.flush();
+            }
+            Err(_) => break, // worker gone (idle exit) — client reconnects
+        }
+    }
+}
+
+fn serve_socket(d: &str) {
+    use std::io::Read;
+    let sock_path = std::env::var("GLOVE_SOCK").unwrap_or_else(|_| "/tmp/glove_engine.sock".to_string());
+    let idle_exit: u64 = std::env::var("GLOVE_IDLE_EXIT").ok().and_then(|v| v.parse().ok()).unwrap_or(900);
+    let w = Walker::new(d); // load engine FIRST; socket appears only when ready
+    let dim = w.dim();
+    let k_out = w.k_out;
+    let _ = std::fs::remove_file(&sock_path); // stale socket from a dead server
+    let listener = std::os::unix::net::UnixListener::bind(&sock_path)
+        .unwrap_or_else(|e| panic!("bind {}: {e}", sock_path));
+    eprintln!(
+        "[glove_engine] serve-socket: ready (sock={}, pid={}, ef={}, k={}, d={}, idle_exit={}s)",
+        sock_path, std::process::id(), w.ef, k_out, dim, idle_exit
+    );
+    let q: SockQ = std::sync::Arc::new((
+        std::sync::Mutex::new(SockQueue { inner: std::collections::VecDeque::new(), last_work: std::time::Instant::now() }),
+        std::sync::Condvar::new(),
+    ));
+    // the ONE worker (single-core engine: queries run serially, honestly)
+    {
+        let q = q.clone();
+        std::thread::spawn(move || {
+            let (m, cv) = &*q;
+            let mut w = w;
+            loop {
+                let mut g = m.lock().unwrap();
+                loop {
+                    if let Some((rq, tx)) = g.inner.pop_front() {
+                        g.last_work = std::time::Instant::now();
+                        drop(g);
+                        let ids = w.query(&rq);
+                        let _ = tx.send(ids); // client may be gone — fine
+                        g = m.lock().unwrap();
+                        continue;
+                    }
+                    let (guard, _) = cv
+                        .wait_timeout(g, std::time::Duration::from_secs(5))
+                        .unwrap();
+                    g = guard;
+                    if g.inner.is_empty() && g.last_work.elapsed().as_secs() >= idle_exit {
+                        eprintln!("[glove_engine] serve-socket: idle {}s — clean exit", idle_exit);
+                        std::process::exit(0);
+                    }
+                }
+            }
+        });
+    }
+    for stream in listener.incoming() {
+        match stream {
+            Ok(s) => {
+                let q = q.clone();
+                std::thread::spawn(move || sock_conn(s, q, dim, k_out));
+            }
+            Err(_) => break,
+        }
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 2 {
-        eprintln!("usage: {} <bench|serve> ...  (see file header)", a[0]);
+        eprintln!("usage: {} <bench|serve|serve-socket> ...  (see file header)", a[0]);
         std::process::exit(2);
     }
     match a[1].as_str() {
@@ -613,8 +763,12 @@ fn main() {
             let d = a.get(2).map(|s| s.as_str()).unwrap_or("/data/glove_probe/vibe_data");
             serve(d);
         }
+        "serve-socket" => {
+            let d = a.get(2).map(|s| s.as_str()).unwrap_or("/data/glove_probe/vibe_data");
+            serve_socket(d);
+        }
         other => {
-            eprintln!("unknown subcommand {:?} (bench|serve)", other);
+            eprintln!("unknown subcommand {:?} (bench|serve|serve-socket)", other);
             std::process::exit(2);
         }
     }
