@@ -450,7 +450,7 @@ fn greedy_dyn(
         if (b as i64) < 0 { !b } else { b | (1u64 << 63) }
     };
     let k0 = k.key(g.medoid, qn2);
-    cand.push(Reverse((ordmap(k0), g.medoid)));
+    cand.push((ordmap(k0), g.medoid));
     visited.set(g.medoid);
     let mut evals = 0u64;
     let mut fresh: Vec<u32> = Vec::with_capacity(64);
