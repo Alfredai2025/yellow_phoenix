@@ -107,6 +107,11 @@ struct DynKernel<'a> {
     lv: Vec<f64>,  // 4 * d, lv[level*d + dim]
     lut: Vec<f64>, // d * 4, lut[dim*4 + level]
     bytes: usize,  // d / 4
+    // M3b row-locality (2026-12-10): packed rows [codes | dn2 | pad] with 128B stride —
+    // ONE cache line per eval instead of two random arrays. Used by the FMA kernel;
+    // the scalar fallback keeps the original split arrays (bit-exact golden path).
+    rows: &'a [u8], // n * stride (leaked by the Walker; hugepage-advised)
+    stride: usize,  // multiple of 128
     // M3 fma path (2026-12-10): dot = qconst + sum_d qs[d]*code_d, exact algebra of the
     // lut form (Z4[b] = b - 1.5) but gather-free: qs in j-plane-major [j][g] for contiguous
     // SIMD loads. Used by the AVX-512 kernel; scalar/arm path keeps the lut (bit-exact golden).
@@ -115,7 +120,7 @@ struct DynKernel<'a> {
     bytes_pad: usize, // bytes rounded up to multiple of 8
 }
 impl<'a> DynKernel<'a> {
-    fn new(codes: &'a [u8], dn2: &'a [f32], mu: &[f64], sigma: &[f64]) -> Self {
+    fn new(codes: &'a [u8], dn2: &'a [f32], mu: &[f64], sigma: &[f64], rows: &'a [u8], stride: usize) -> Self {
         let d = mu.len();
         const Z4: [f64; 4] = [-1.5, -0.5, 0.5, 1.5];
         let mut lv = vec![0f64; 4 * d];
@@ -124,7 +129,18 @@ impl<'a> DynKernel<'a> {
                 lv[l * d + dd] = mu[dd] + Z4[l] * sigma[dd];
             }
         }
-        DynKernel { codes, dn2, lv, lut: vec![0f64; d * 4], bytes: d / 4, qs: Vec::new(), qconst: 0.0, bytes_pad: 0 }
+        DynKernel {
+            codes,
+            dn2,
+            lv,
+            lut: vec![0f64; d * 4],
+            bytes: d / 4,
+            rows,
+            stride,
+            qs: Vec::new(),
+            qconst: 0.0,
+            bytes_pad: 0,
+        }
     }
     fn prep(&mut self, qp: &[f64]) {
         let d = self.lv.len() / 4;
@@ -352,7 +368,8 @@ unsafe fn dyn_key_fma_avx512(k: &DynKernel, cand: u32, qn2: f64) -> f64 {
     use std::arch::x86_64::*;
     let bytes = k.bytes;
     let bp = k.bytes_pad;
-    let row = k.codes.as_ptr().add(cand as usize * bytes);
+    // M3b: row-locality — codes AND dn2 in one 128B-strided row (one cache line per eval)
+    let row = k.rows.as_ptr().add(cand as usize * k.stride);
     let qs = k.qs.as_ptr();
     let m3 = _mm512_set1_epi64(3);
     let mut acc0 = _mm512_setzero_pd();
@@ -386,7 +403,8 @@ unsafe fn dyn_key_fma_avx512(k: &DynKernel, cand: u32, qn2: f64) -> f64 {
     let mut a = [0f64; 8];
     _mm512_storeu_pd(a.as_mut_ptr(), s);
     let dot = a.iter().sum::<f64>() + tail + k.qconst;
-    qn2 + k.dn2[cand as usize] as f64 - 2.0 * dot
+    let dn2 = (row.add(bytes) as *const f32).read_unaligned() as f64;
+    qn2 + dn2 - 2.0 * dot
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -572,6 +590,8 @@ struct Engine {
     rot: Rot,
     d: usize,
     coloc: Option<Coloc2>,
+    rows: &'static [u8], // M3b generic-d packed rows ([codes|dn2|pad], stride bytes)
+    stride: usize,       // multiple of 128
 }
 
 fn load_engine(d: &str) -> Engine {
@@ -616,7 +636,26 @@ fn load_engine(d: &str) -> Engine {
         g.to.len(),
         g.medoid
     );
-    Engine { g, codes, dn2, mu, sigma, rot, d: dim, coloc }
+    // M3b row-locality: for the generic-d path pack [codes|dn2|pad] rows with
+    // 128B stride (one cache line per eval). d==200 keeps the tuned arm (no rows).
+    let (rows, stride): (&'static [u8], usize) = if dim != DQ {
+        let bytes = dim / 4;
+        let stride = ((bytes + 4 + 127) / 128) * 128;
+        let n = g.n;
+        assert_eq!(codes.len(), n * bytes, "codes2bit size != n*d/4");
+        assert_eq!(dn2.len(), n, "dec_norm2 size != n");
+        let mut v = vec![0u8; n * stride + 64];
+        for i in 0..n {
+            let dst = &mut v[i * stride..i * stride + bytes + 4];
+            dst[..bytes].copy_from_slice(&codes[i * bytes..(i + 1) * bytes]);
+            dst[bytes..bytes + 4].copy_from_slice(&dn2[i].to_le_bytes());
+        }
+        advise_huge(&v);
+        (Box::leak(v.into_boxed_slice()), stride)
+    } else {
+        (&[], 0)
+    };
+    Engine { g, codes, dn2, mu, sigma, rot, d: dim, coloc, rows, stride }
 }
 
 // ---------- bench mode (glove_serve-compatible; the parity instrument) ----------
@@ -693,7 +732,7 @@ fn bench(ef: usize, nq_req: usize, passes: usize, d: &str) {
         .as_ref()
         .map(|c| Kernel2::<64, true>::new(c, &e.dn2, build_lv2(&e.mu, &e.sigma)));
     let mut kdyn = if !fast {
-        Some(DynKernel::new(&e.codes, &e.dn2, &e.mu, &e.sigma))
+        Some(DynKernel::new(&e.codes, &e.dn2, &e.mu, &e.sigma, &e.rows, e.stride))
     } else {
         None
     };
@@ -854,7 +893,7 @@ impl Walker {
         };
         let k2p = codes64.map(|c| Kernel2::<64, true>::new(c, &e.dn2, build_lv2(&e.mu, &e.sigma)));
         let kdyn = if !fast {
-            Some(DynKernel::new(&e.codes, &e.dn2, &e.mu, &e.sigma))
+            Some(DynKernel::new(&e.codes, &e.dn2, &e.mu, &e.sigma, &e.rows, e.stride))
         } else {
             None
         };
