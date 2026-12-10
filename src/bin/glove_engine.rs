@@ -144,6 +144,116 @@ impl<'a> DynKernel<'a> {
     }
 }
 
+// ---------- GENERIC-D 4-ary heaps (M3 2026-12-10, ported from glove2_kernel ADD-3) ----------
+// (key,id) order is total => pop sequence is heap-shape-independent => walk
+// decisions bit-identical to the std BinaryHeap pair; sift is shallower.
+struct Heap4Min {
+    a: Vec<(u64, u32)>,
+}
+impl Heap4Min {
+    fn with_capacity(c: usize) -> Self {
+        Heap4Min { a: Vec::with_capacity(c) }
+    }
+    fn push(&mut self, v: (u64, u32)) {
+        let mut i = self.a.len();
+        self.a.push(v);
+        while i > 0 {
+            let p = (i - 1) / 4;
+            if self.a[p] <= v {
+                break;
+            }
+            self.a[i] = self.a[p];
+            i = p;
+        }
+        self.a[i] = v;
+    }
+    fn pop(&mut self) -> (u64, u32) {
+        let top = self.a[0];
+        let last = self.a.pop().unwrap();
+        if !self.a.is_empty() {
+            let mut i = 0usize;
+            loop {
+                let c0 = 4 * i + 1;
+                if c0 >= self.a.len() {
+                    break;
+                }
+                let mut mc = c0;
+                let mut mv = self.a[c0];
+                for c in (c0 + 1)..(c0 + 4).min(self.a.len()) {
+                    if self.a[c] < mv {
+                        mv = self.a[c];
+                        mc = c;
+                    }
+                }
+                if mv >= last {
+                    break;
+                }
+                self.a[i] = mv;
+                i = mc;
+            }
+            self.a[i] = last;
+        }
+        top
+    }
+}
+struct Heap4Max {
+    a: Vec<(u64, u32)>,
+}
+impl Heap4Max {
+    fn with_capacity(c: usize) -> Self {
+        Heap4Max { a: Vec::with_capacity(c) }
+    }
+    #[inline]
+    fn len(&self) -> usize {
+        self.a.len()
+    }
+    #[inline]
+    fn peek(&self) -> (u64, u32) {
+        self.a[0]
+    }
+    fn push(&mut self, v: (u64, u32)) {
+        let mut i = self.a.len();
+        self.a.push(v);
+        while i > 0 {
+            let p = (i - 1) / 4;
+            if self.a[p] >= v {
+                break;
+            }
+            self.a[i] = self.a[p];
+            i = p;
+        }
+        self.a[i] = v;
+    }
+    fn pop(&mut self) -> (u64, u32) {
+        let top = self.a[0];
+        let last = self.a.pop().unwrap();
+        if !self.a.is_empty() {
+            let mut i = 0usize;
+            loop {
+                let c0 = 4 * i + 1;
+                if c0 >= self.a.len() {
+                    break;
+                }
+                let mut mc = c0;
+                let mut mv = self.a[c0];
+                for c in (c0 + 1)..(c0 + 4).min(self.a.len()) {
+                    if self.a[c] > mv {
+                        mv = self.a[c];
+                        mc = c;
+                    }
+                }
+                if mv <= last {
+                    break;
+                }
+                self.a[i] = mv;
+                i = mc;
+            }
+            self.a[i] = last;
+        }
+        top
+    }
+}
+
 // ---------- GENERIC-D SIMD batch kernels (2026-12-10, M1 of GENERIC_SIMD_KERNEL_PLAN_20261210) ----------
 // Direct port of glove2_kernel::key_batch8_{avx512,avx2} j-plane structure to runtime d.
 // SAME lut layout (lut[(4g+j)*4+b]), SAME j-plane f64 accumulation order, SAME final
@@ -257,10 +367,8 @@ fn greedy_dyn(
     ef: usize,
     visited: &mut Visited,
 ) -> DynWalkOut {
-    use std::cmp::Reverse;
-    use std::collections::BinaryHeap;
-    let mut cand: BinaryHeap<Reverse<(u64, u32)>> = BinaryHeap::new(); // (ordmap key, id)
-    let mut res: BinaryHeap<(u64, u32)> = BinaryHeap::new(); // max-heap by (ordmap, id)
+    let mut cand = Heap4Min::with_capacity(ef + 64);
+    let mut res = Heap4Max::with_capacity(ef + 1);
     let ordmap = |x: f64| -> u64 {
         let b = x.to_bits();
         if (b as i64) < 0 { !b } else { b | (1u64 << 63) }
@@ -282,7 +390,7 @@ fn greedy_dyn(
     };
     #[cfg(target_arch = "x86_64")]
     let mut blk = vec![0u8; k.bytes * 8];
-    while let Some(Reverse((dck, c))) = cand.pop() {
+    while let Some((dck, c)) = cand.pop() {
         if res.len() >= ef && dck > res.peek().unwrap().0 {
             break;
         }
@@ -332,7 +440,7 @@ fn greedy_dyn(
                         for t in 0..8 {
                             let kn = ordmap(keys[t]);
                             if res.len() < ef || kn < thr {
-                                cand.push(Reverse((kn, fresh[i + t])));
+                                cand.push((kn, fresh[i + t]));
                             }
                         }
                         i += 8;
@@ -341,7 +449,7 @@ fn greedy_dyn(
                 for &nb in fresh[i..].iter() {
                     let kn = ordmap(k.key(nb, qn2));
                     if res.len() < ef || kn < thr {
-                        cand.push(Reverse((kn, nb)));
+                        cand.push((kn, nb));
                     }
                 }
             }
