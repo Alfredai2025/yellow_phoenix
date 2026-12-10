@@ -182,6 +182,10 @@ impl Heap4Min {
     fn with_capacity(c: usize) -> Self {
         Heap4Min { a: Vec::with_capacity(c) }
     }
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.a.is_empty()
+    }
     fn push(&mut self, v: (u64, u32)) {
         let mut i = self.a.len();
         self.a.push(v);
@@ -466,8 +470,12 @@ fn greedy_dyn(
     };
     #[cfg(target_arch = "x86_64")]
     let mut blk = vec![0u8; k.bytes * 8];
-    while let Some((dck, c)) = cand.pop() {
-        if res.len() >= ef && dck > res.peek().unwrap().0 {
+    loop {
+        if cand.is_empty() {
+            break;
+        }
+        let (dck, c) = cand.pop();
+        if res.len() >= ef && dck > res.peek().0 {
             break;
         }
         res.push((dck, c));
@@ -489,7 +497,7 @@ fn greedy_dyn(
                     visited.set(nb);
                 }
                 evals += fresh.len() as u64;
-                let thr = if res.len() >= ef { res.peek().unwrap().0 } else { u64::MAX };
+                let thr = if res.len() >= ef { res.peek().0 } else { u64::MAX };
                 let mut i = 0usize;
                 #[cfg(target_arch = "x86_64")]
                 if simd != 0 {
