@@ -547,6 +547,7 @@ fn greedy_dyn(
         }
     }
     let mut keyed: Vec<(f64, u32)> = res
+        .a
         .iter()
         .map(|&(m, id)| {
             let b = if m & (1u64 << 63) != 0 { m & !(1u64 << 63) } else { !m };
