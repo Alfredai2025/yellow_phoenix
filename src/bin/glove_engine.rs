@@ -144,6 +144,106 @@ impl<'a> DynKernel<'a> {
     }
 }
 
+// ---------- GENERIC-D SIMD batch kernels (2026-12-10, M1 of GENERIC_SIMD_KERNEL_PLAN_20261210) ----------
+// Direct port of glove2_kernel::key_batch8_{avx512,avx2} j-plane structure to runtime d.
+// SAME lut layout (lut[(4g+j)*4+b]), SAME j-plane f64 accumulation order, SAME final
+// formula => keys bit-identical to DynKernel::key (parity-gated vs the release_pre_simd
+// golden binary). greedy_dyn walk decisions unchanged; only the eval path is batched.
+#[cfg(target_arch = "x86_64")]
+fn build_blk8_dyn(codes: &[u8], bytes: usize, c8: &[u32; 8], blk: &mut [u8]) {
+    // blk[g*8 + t] = byte g of candidate t's code row
+    for (t, &c) in c8.iter().enumerate() {
+        let row = &codes[c as usize * bytes..c as usize * bytes + bytes];
+        for (g, &b) in row.iter().enumerate() {
+            blk[g * 8 + t] = b;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn dyn_key_batch8_avx512(
+    k: &DynKernel,
+    cands: &[u32; 8],
+    qn2: f64,
+    blk: &[u8],
+    bytes: usize,
+    out: &mut [f64; 8],
+) {
+    use std::arch::x86_64::*;
+    let lut = k.lut.as_ptr();
+    let m3 = _mm512_set1_epi64(3);
+    let mut acc = _mm512_setzero_pd();
+    macro_rules! jplane {
+        ($sh:literal, $j:literal) => {{
+            let mut g = 0usize;
+            while g < bytes {
+                let b8 = _mm_loadl_epi64(blk.as_ptr().add(g * 8) as *const __m128i);
+                let idx = _mm512_cvtepu8_epi64(b8);
+                let code = _mm512_and_si512(_mm512_srli_epi64(idx, $sh), m3);
+                let t = _mm512_loadu_pd(lut.add((4 * g + $j) * 4));
+                let sel = _mm512_permutexvar_pd(code, t);
+                acc = _mm512_add_pd(acc, sel);
+                g += 1;
+            }
+        }};
+    }
+    jplane!(6, 0);
+    jplane!(4, 1);
+    jplane!(2, 2);
+    jplane!(0, 3);
+    let mut a = [0f64; 8];
+    _mm512_storeu_pd(a.as_mut_ptr(), acc);
+    for t in 0..8 {
+        out[t] = qn2 + k.dn2[cands[t] as usize] as f64 - 2.0 * a[t];
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn dyn_key_batch8_avx2(
+    k: &DynKernel,
+    cands: &[u32; 8],
+    qn2: f64,
+    blk: &[u8],
+    bytes: usize,
+    out: &mut [f64; 8],
+) {
+    use std::arch::x86_64::*;
+    let lut = k.lut.as_ptr();
+    let m3 = _mm256_set1_epi64x(3);
+    let mut acc0 = _mm256_setzero_pd();
+    let mut acc1 = _mm256_setzero_pd();
+    macro_rules! jplane {
+        ($sh:literal, $j:literal) => {{
+            let mut g = 0usize;
+            while g < bytes {
+                let p = blk.as_ptr().add(g * 8);
+                let b0 = _mm_loadl_epi64(p as *const __m128i);
+                let b1 = _mm_loadl_epi64(p.add(4) as *const __m128i);
+                let i0 = _mm256_cvtepu8_epi64(b0);
+                let i1 = _mm256_cvtepu8_epi64(b1);
+                let c0 = _mm256_and_si256(_mm256_srli_epi64(i0, $sh), m3);
+                let c1 = _mm256_and_si256(_mm256_srli_epi64(i1, $sh), m3);
+                let tb = lut.add((4 * g + $j) * 4);
+                acc0 = _mm256_add_pd(acc0, _mm256_i64gather_pd(tb, c0, 8));
+                acc1 = _mm256_add_pd(acc1, _mm256_i64gather_pd(tb, c1, 8));
+                g += 1;
+            }
+        }};
+    }
+    jplane!(6, 0);
+    jplane!(4, 1);
+    jplane!(2, 2);
+    jplane!(0, 3);
+    let mut a = [0f64; 8];
+    _mm256_storeu_pd(a.as_mut_ptr(), acc0);
+    _mm256_storeu_pd(a.as_mut_ptr().add(4), acc1);
+    for t in 0..8 {
+        out[t] = qn2 + k.dn2[cands[t] as usize] as f64 - 2.0 * a[t];
+    }
+}
+
 struct DynWalkOut {
     pool: Vec<u32>,
     pool_keys: Vec<f64>,
@@ -170,6 +270,18 @@ fn greedy_dyn(
     visited.set(g.medoid);
     let mut evals = 0u64;
     let mut fresh: Vec<u32> = Vec::with_capacity(64);
+    // M1 (2026-12-10): runtime SIMD level for the generic-d eval path.
+    // 2 = AVX-512, 1 = AVX2, 0 = scalar. Walk logic is IDENTICAL at every level.
+    #[cfg(target_arch = "x86_64")]
+    let simd: u8 = if std::arch::is_x86_feature_detected!("avx512f") {
+        2
+    } else if std::arch::is_x86_feature_detected!("avx2") {
+        1
+    } else {
+        0
+    };
+    #[cfg(target_arch = "x86_64")]
+    let mut blk = vec![0u8; k.bytes * 8];
     while let Some(Reverse((dck, c))) = cand.pop() {
         if res.len() >= ef && dck > res.peek().unwrap().0 {
             break;
@@ -194,7 +306,39 @@ fn greedy_dyn(
                 }
                 evals += fresh.len() as u64;
                 let thr = if res.len() >= ef { res.peek().unwrap().0 } else { u64::MAX };
-                for &nb in fresh.iter() {
+                let mut i = 0usize;
+                #[cfg(target_arch = "x86_64")]
+                if simd != 0 {
+                    #[cfg(target_arch = "x86_64")]
+                    use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+                    for &nb in fresh.iter() {
+                        let p = unsafe { k.codes.as_ptr().add(nb as usize * k.bytes) };
+                        unsafe {
+                            _mm_prefetch(p as *const i8, _MM_HINT_T0);
+                            _mm_prefetch(p.add(64) as *const i8, _MM_HINT_T0);
+                        }
+                    }
+                    let mut keys = [0f64; 8];
+                    while i + 8 <= fresh.len() {
+                        let c8: &[u32; 8] = fresh[i..i + 8].try_into().unwrap();
+                        build_blk8_dyn(k.codes, k.bytes, c8, &mut blk);
+                        unsafe {
+                            if simd == 2 {
+                                dyn_key_batch8_avx512(k, c8, qn2, &blk, k.bytes, &mut keys);
+                            } else {
+                                dyn_key_batch8_avx2(k, c8, qn2, &blk, k.bytes, &mut keys);
+                            }
+                        }
+                        for t in 0..8 {
+                            let kn = ordmap(keys[t]);
+                            if res.len() < ef || kn < thr {
+                                cand.push(Reverse((kn, fresh[i + t])));
+                            }
+                        }
+                        i += 8;
+                    }
+                }
+                for &nb in fresh[i..].iter() {
                     let kn = ordmap(k.key(nb, qn2));
                     if res.len() < ef || kn < thr {
                         cand.push(Reverse((kn, nb)));
