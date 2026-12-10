@@ -107,6 +107,12 @@ struct DynKernel<'a> {
     lv: Vec<f64>,  // 4 * d, lv[level*d + dim]
     lut: Vec<f64>, // d * 4, lut[dim*4 + level]
     bytes: usize,  // d / 4
+    // M3 fma path (2026-12-10): dot = qconst + sum_d qs[d]*code_d, exact algebra of the
+    // lut form (Z4[b] = b - 1.5) but gather-free: qs in j-plane-major [j][g] for contiguous
+    // SIMD loads. Used by the AVX-512 kernel; scalar/arm path keeps the lut (bit-exact golden).
+    qs: Vec<f64>,     // [j*bytes + g] = q[4g+j] * sigma[4g+j], j-plane-major, len 4*bytes_pad
+    qconst: f64,      // sum_d (q*mu - 1.5*q*sigma), dim-sequential f64 sum
+    bytes_pad: usize, // bytes rounded up to multiple of 8
 }
 impl<'a> DynKernel<'a> {
     fn new(codes: &'a [u8], dn2: &'a [f32], mu: &[f64], sigma: &[f64]) -> Self {
@@ -118,7 +124,7 @@ impl<'a> DynKernel<'a> {
                 lv[l * d + dd] = mu[dd] + Z4[l] * sigma[dd];
             }
         }
-        DynKernel { codes, dn2, lv, lut: vec![0f64; d * 4], bytes: d / 4 }
+        DynKernel { codes, dn2, lv, lut: vec![0f64; d * 4], bytes: d / 4, qs: Vec::new(), qconst: 0.0, bytes_pad: 0 }
     }
     fn prep(&mut self, qp: &[f64]) {
         let d = self.lv.len() / 4;
@@ -128,6 +134,28 @@ impl<'a> DynKernel<'a> {
                 self.lut[dd * 4 + l] = q * self.lv[l * d + dd];
             }
         }
+        // M3 fma path precompute (algebraically exact vs the lut form).
+        // lv[l*d+dd] = mu + Z4[l]*sigma, Z4 = [-1.5,-0.5,0.5,1.5]
+        //   => sigma = lv[1] - lv[0];  mu = lv[0] + 1.5*sigma  (exact f64 reconstruction)
+        //   => q*(mu + (b-1.5)*sigma) = (q*mu - 1.5*q*sigma) + (q*sigma)*b
+        // qconst accumulates the per-dim constants dim-sequentially.
+        let bytes = self.bytes;
+        self.bytes_pad = bytes.div_ceil(8) * 8;
+        let bp = self.bytes_pad;
+        let mut qs = vec![0f64; 4 * bp];
+        let mut qconst = 0f64;
+        for g in 0..bytes {
+            for j in 0..4 {
+                let dd = 4 * g + j;
+                let q = qp[dd];
+                let s = self.lv[d + dd] - self.lv[dd];
+                let m = self.lv[dd] + 1.5 * s;
+                qs[j * bp + g] = q * s;
+                qconst += q * m - 1.5 * q * s;
+            }
+        }
+        self.qs = qs;
+        self.qconst = qconst;
     }
     #[inline]
     fn key(&self, cand: u32, qn2: f64) -> f64 {
@@ -309,6 +337,54 @@ unsafe fn dyn_key_batch8_avx512(
     }
 }
 
+// ---------- M3 AVX-512 FMA kernel (2026-12-10) ----------
+// Gather-free, transpose-free, 4 independent accumulator chains.
+// dot = qconst + sum_d qs[d]*code_d — exact algebra of the lut form, so keys may
+// differ from the lut scalar path in the last f64 bits (documented delta,
+// recall-gated: |R_new - R_golden| <= 0.001). No blk transpose, no lut gathers.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn dyn_key_fma_avx512(k: &DynKernel, cand: u32, qn2: f64) -> f64 {
+    use std::arch::x86_64::*;
+    let bytes = k.bytes;
+    let bp = k.bytes_pad;
+    let row = k.codes.as_ptr().add(cand as usize * bytes);
+    let qs = k.qs.as_ptr();
+    let m3 = _mm512_set1_epi64(3);
+    let mut acc0 = _mm512_setzero_pd();
+    let mut acc1 = _mm512_setzero_pd();
+    let mut acc2 = _mm512_setzero_pd();
+    let mut acc3 = _mm512_setzero_pd();
+    let mut g = 0usize;
+    while g + 8 <= bytes {
+        let w = (row.add(g) as *const u64).read_unaligned();
+        let codes = _mm512_cvtepu8_epi64(_mm_cvtsi64_si128(w as i64));
+        let c0 = _mm512_and_si512(_mm512_srli_epi64(codes, 6), m3);
+        let c1 = _mm512_and_si512(_mm512_srli_epi64(codes, 4), m3);
+        let c2 = _mm512_and_si512(_mm512_srli_epi64(codes, 2), m3);
+        let c3 = _mm512_and_si512(codes, m3);
+        acc0 = _mm512_fmadd_pd(_mm512_cvtepi64_pd(c0), _mm512_loadu_pd(qs.add(0 * bp + g)), acc0);
+        acc1 = _mm512_fmadd_pd(_mm512_cvtepi64_pd(c1), _mm512_loadu_pd(qs.add(1 * bp + g)), acc1);
+        acc2 = _mm512_fmadd_pd(_mm512_cvtepi64_pd(c2), _mm512_loadu_pd(qs.add(2 * bp + g)), acc2);
+        acc3 = _mm512_fmadd_pd(_mm512_cvtepi64_pd(c3), _mm512_loadu_pd(qs.add(3 * bp + g)), acc3);
+        g += 8;
+    }
+    let mut tail = 0f64;
+    while g < bytes {
+        let byte = *row.add(g);
+        for (j, sh) in [(0usize, 6u8), (1, 4), (2, 2), (3, 0)] {
+            let b = ((byte >> sh) & 3) as f64;
+            tail += qs.add(j * bp + g).read() * b;
+        }
+        g += 1;
+    }
+    let s = _mm512_add_pd(_mm512_add_pd(acc0, acc1), _mm512_add_pd(acc2, acc3));
+    let mut a = [0f64; 8];
+    _mm512_storeu_pd(a.as_mut_ptr(), s);
+    let dot = a.iter().sum::<f64>() + tail + k.qconst;
+    qn2 + k.dn2[cand as usize] as f64 - 2.0 * dot
+}
+
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn dyn_key_batch8_avx2(
@@ -427,23 +503,30 @@ fn greedy_dyn(
                         }
                     }
                     let mut keys = [0f64; 8];
-                    while i + 8 <= fresh.len() {
-                        let c8: &[u32; 8] = fresh[i..i + 8].try_into().unwrap();
-                        build_blk8_dyn(k.codes, k.bytes, c8, &mut blk);
-                        unsafe {
-                            if simd == 2 {
-                                dyn_key_batch8_avx512(k, c8, qn2, &blk, k.bytes, &mut keys);
-                            } else {
+                    if simd == 2 {
+                        // M3 FMA path: per-candidate, no transpose, no gather
+                        for &nb in fresh.iter() {
+                            let kn = ordmap(unsafe { dyn_key_fma_avx512(k, nb, qn2) });
+                            if res.len() < ef || kn < thr {
+                                cand.push((kn, nb));
+                            }
+                        }
+                        i = fresh.len();
+                    } else {
+                        while i + 8 <= fresh.len() {
+                            let c8: &[u32; 8] = fresh[i..i + 8].try_into().unwrap();
+                            build_blk8_dyn(k.codes, k.bytes, c8, &mut blk);
+                            unsafe {
                                 dyn_key_batch8_avx2(k, c8, qn2, &blk, k.bytes, &mut keys);
                             }
-                        }
-                        for t in 0..8 {
-                            let kn = ordmap(keys[t]);
-                            if res.len() < ef || kn < thr {
-                                cand.push((kn, fresh[i + t]));
+                            for t in 0..8 {
+                                let kn = ordmap(keys[t]);
+                                if res.len() < ef || kn < thr {
+                                    cand.push((kn, fresh[i + t]));
+                                }
                             }
+                            i += 8;
                         }
-                        i += 8;
                     }
                 }
                 for &nb in fresh[i..].iter() {
