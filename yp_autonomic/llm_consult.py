@@ -37,11 +37,16 @@ MODELS = {
     "mutation_design": "deepseek-ai/DeepSeek-V4-Pro",
     "gap_analysis": "deepseek-ai/DeepSeek-V4.1-Flash",
     "mechanism_extract": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "mechanism_judge": "deepseek-ai/DeepSeek-V4-Pro",
+    "rust_patch": "deepseek-ai/DeepSeek-V4-Pro",
     "ping": "deepseek-ai/DeepSeek-V4.1-Flash",
 }
-MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "mechanism_extract": 2500, "ping": 8}
-# DeepSeek-V4.1-Flash reasons by default; disable thinking for strict-JSON card extraction
-EXTRA_BODY = {"mechanism_extract": {"enable_thinking": False}}
+MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "mechanism_extract": 2500,
+              "mechanism_judge": 3000, "rust_patch": 6000, "ping": 8}
+# DeepSeek-V4 reasons by default; disable thinking for strict-JSON / unified-diff outputs
+EXTRA_BODY = {"mechanism_extract": {"enable_thinking": False},
+              "mechanism_judge": {"enable_thinking": False},
+              "rust_patch": {"enable_thinking": False}}
 MAX_PAYLOAD_CHARS = 50_000  # cost guard: sandbox takes full files; big targets stay human
 # 2026-12-13 user word (Goal #26 rival study): monthly cap raised 2M -> 10M; 1M/day stop unchanged
 MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "10000000"))
@@ -86,6 +91,29 @@ SYSTEM_PROMPTS = {
         "\"ram\": \"...\"} — every gain MUST be prefixed UNVERIFIED-ESTIMATE:), risk (low|medium|high), "
         "impl_sketch (1-3 concrete Rust implementation steps). If no real mechanism is present, "
         "output []."
+    ),
+    "mechanism_judge": (
+        "You are an independent, skeptical staff Rust ANN engineer judging rival mechanism "
+        "cards for YellowPhoenixOne (single-core Rust 2-bit quantized Vamana walk with ITQ "
+        "rotation, exact f32 re-rank, Heap4Min/Max candidate queues, AVX-512 FMA generic-d "
+        "kernel, mmap f32 payload; NO metadata filter, NO live delete, single-threaded walk). "
+        "Given the banked/killed lever list and candidate cards, output ONLY a JSON array "
+        "(no prose/fences) with one object per card: {\"name\": exact card name, "
+        "\"judge_verdict\": one of TOP5|WORTH_TESTING|DUPLICATE|NOT_PORTABLE, \"priority\": 1-5, "
+        "\"reason\": 1-2 blunt sentences on novelty vs Yellow AND writer/reader invariant risk, "
+        "\"expected_gain_label\": \"UNVERIFIED\"}. Pick at most 5 TOP5 cards — real, non-duplicate, "
+        "portable mechanisms likely to improve single-core QPS, recall, or RAM."
+    ),
+    "rust_patch": (
+        "You are a careful Rust systems engineer drafting a CANDIDATE patch for an ISOLATED "
+        "sandbox benchmark of YellowPhoenixOne. Given one mechanism card and the current "
+        "target Rust file, output ONLY a unified diff (no markdown fences, no prose) that "
+        "applies cleanly with `git apply` inside a temporary copy. Preserve all existing "
+        "public functions, structs, and behavior unless the mechanism requires changing "
+        "them; keep changes minimal, dependency-free (std + existing crate modules only), "
+        "and memory-safe (no new unsafe unless strictly required and bounds-checked). "
+        "If the mechanism cannot be ported cleanly to this file, output exactly: "
+        "CANNOT_PORT: <one-line reason>."
     ),
     "ping": "You are a connectivity check. Answer with exactly what is asked.",
 }
