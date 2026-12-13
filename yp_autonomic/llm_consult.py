@@ -39,7 +39,9 @@ MODELS = {
     "mechanism_extract": "deepseek-ai/DeepSeek-V4.1-Flash",
     "ping": "deepseek-ai/DeepSeek-V4.1-Flash",
 }
-MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "mechanism_extract": 4000, "ping": 8}
+MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "mechanism_extract": 2500, "ping": 8}
+# DeepSeek-V4.1-Flash reasons by default; disable thinking for strict-JSON card extraction
+EXTRA_BODY = {"mechanism_extract": {"enable_thinking": False}}
 MAX_PAYLOAD_CHARS = 50_000  # cost guard: sandbox takes full files; big targets stay human
 # 2026-12-13 user word (Goal #26 rival study): monthly cap raised 2M -> 10M; 1M/day stop unchanged
 MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "10000000"))
@@ -159,6 +161,7 @@ def consult(prompt_class: str, payload: str) -> str:
         ],
         "max_tokens": MAX_TOKENS[prompt_class],
         "temperature": 0.2,
+        **EXTRA_BODY.get(prompt_class, {}),
     }).encode()
     last_err = None
     for attempt in (1, 2, 3):

@@ -54,8 +54,9 @@ RIVALS = {
 }
 
 SRC_EXT = {".cpp", ".cc", ".cxx", ".h", ".hpp", ".cu", ".cuh", ".rs"}
-SKIP_DIRS = {".git", "build", "cmake-build-debug", "third_party", "thirdparty",
-             "external", "vendor", "tests", "test", "docs", "examples", "bench"}
+SKIP_DIRS = {".git", "build", "cmake-build-debug", "third_party", "thirdparty", "third",
+             "external", "vendor", "tests", "test", "docs", "examples", "bench",
+             "eigen", "spqrsupport", "suitesparse"}
 HOT_WORDS = (
     "search", "query", "greedy", "beam", "walk", "prune", "robust", "alpha",
     "quant", "rabitq", "pq", "sq4", "sq8", "simd", "avx", "neon", "vnnI".lower(),
