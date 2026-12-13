@@ -37,8 +37,11 @@ GOALS_FILE = ROOT / "data" / "curiosity_goals.jsonl"
 MASTER_OFF = ROOT / "MASTER_OFF"
 REPORT_COPY = Path("/root/yp_kimi/reports/GOAL26_RIVAL_STUDY_20261214.md")
 
-MAX_CHUNKS_PER_RUN = int(os.environ.get("YP_RIVAL_MAX_CHUNKS", "30"))
+MAX_CHUNKS_PER_RUN = int(os.environ.get("YP_RIVAL_MAX_CHUNKS", "12"))
 MAX_FILES_PER_RIVAL = int(os.environ.get("YP_RIVAL_MAX_FILES", "12"))
+# Hard Goal #26 token ceiling (user topped SiliconFlow to $12 total on 2026-12-13):
+# ~2.5M Flash tokens ≈ a few tenths of a dollar; leaves >$11 untouched even in worst case.
+GOAL26_TOKEN_BUDGET = int(os.environ.get("YP_GOAL26_TOKEN_BUDGET", "2500000"))
 CHUNK_CHARS = 28_000
 LOAD_CAP = float(os.environ.get("YP_FLUID_LOAD_CAP", "10"))
 
@@ -74,8 +77,10 @@ RULES = [
      ("sign voting", "multi-rotation sign", "multi rotation sign")),
     ("KILLED-DO-NOT-RETRY", "1-bit codes killed by walk false-ceiling; 4-bit E9 tied champion",
      ("1-bit code", "one-bit code", "4-bit code", "sq4 code")),
-    ("BANKED", "Champion recipe already uses Heuristic-2 + SSG angular prune",
-     ("heuristic 2", "heuristic-2", "h2+ssg", "ssg prune", "angular prune")),
+    ("BANKED", "Champion recipe already uses Heuristic-2 + SSG / occlusion angular prune",
+     ("heuristic 2", "heuristic-2", "h2+ssg", "ssg prune", "angular prune", "occlusion prune", "heuristic_prune", "heuristic prune")),
+    ("BANKED", "Two-pass build + refine and random/NN-descent init already in pq_vamana (passes=2)",
+     ("iterative_build_with_refine", "random_init_graph", "random init")),
     ("BANKED", "Per-edge/per-node code colocation already banked (+34% solo, +47% w/ heap4; all-d Dec 13)",
      ("colocat", "colocated", "fused row", "per-edge code", "duplicate.*code.*neighbor", "inline.*code")),
     ("BANKED", "4-ary heap (heap4) already banked (+18.5% solo; built into greedy_dyn)",
@@ -119,6 +124,20 @@ def classify_card(card):
     return "NEW-CANDIDATE", "Not in banked or killed lever registry — candidate for Rust sandbox evaluation"
 
 
+def _goal26_tokens():
+    """Sum mech_token tokens logged since Goal #26 started (class=mechanism_extract on Dec 13/14)."""
+    total = 0
+    if lc.TOKEN_LOG.exists():
+        for line in lc.TOKEN_LOG.read_text().splitlines():
+            try:
+                r = json.loads(line)
+                if r.get("class") == "mechanism_extract" and r.get("ts", "") >= "2026-12-13T16:17":
+                    total += int(r.get("total_tokens", 0))
+            except Exception:
+                continue
+    return total
+
+
 def guard_ok():
     if MASTER_OFF.exists():
         return False, "MASTER_OFF present"
@@ -131,6 +150,8 @@ def guard_ok():
         return False, "daily token cap reached"
     if lc._month_tokens() >= lc.MONTHLY_TOKEN_CAP:
         return False, "monthly token cap reached"
+    if _goal26_tokens() >= GOAL26_TOKEN_BUDGET:
+        return False, f"Goal #26 hard token budget reached ({_goal26_tokens()}/{GOAL26_TOKEN_BUDGET})"
     return True, "ok"
 
 

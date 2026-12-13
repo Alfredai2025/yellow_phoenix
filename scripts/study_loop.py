@@ -236,7 +236,8 @@ def one_beat(st):
     for organ, why in debts:
         unit = ORGANS[organ]
         try:
-            r = subprocess.run(["systemctl", "start", unit],
+            cmd = ["systemctl", "start", unit] if organ != "rival_study" else ["systemctl", "start", "--no-block", unit]
+            r = subprocess.run(cmd,
                                capture_output=True, text=True, timeout=30)
             if r.returncode == 0:
                 started.append(f"{organ}({why})")
