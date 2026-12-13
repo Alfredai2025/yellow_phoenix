@@ -158,8 +158,7 @@ impl<'a> DynKernel<'a> {
         self.qconst = qconst;
     }
     #[inline]
-    fn key(&self, cand: u32, qn2: f64) -> f64 {
-        let c = &self.codes[cand as usize * self.bytes..cand as usize * self.bytes + self.bytes];
+    fn key_row(&self, c: &[u8], dn2v: f32, qn2: f64) -> f64 {
         let mut dot = 0.0f64;
         for j in 0..4 {
             let sh = 6 - 2 * j;
@@ -168,7 +167,12 @@ impl<'a> DynKernel<'a> {
                 dot += self.lut[(4 * g + j) * 4 + b as usize];
             }
         }
-        qn2 + self.dn2[cand as usize] as f64 - 2.0 * dot
+        qn2 + dn2v as f64 - 2.0 * dot
+    }
+    #[inline]
+    fn key(&self, cand: u32, qn2: f64) -> f64 {
+        let c = &self.codes[cand as usize * self.bytes..cand as usize * self.bytes + self.bytes];
+        self.key_row(c, self.dn2[cand as usize], qn2)
     }
 }
 
@@ -347,12 +351,20 @@ unsafe fn dyn_key_batch8_avx512(
 // differ from the lut scalar path in the last f64 bits (documented delta,
 // recall-gated: |R_new - R_golden| <= 0.001). No blk transpose, no lut gathers.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f")]
+#[inline]
 unsafe fn dyn_key_fma_avx512(k: &DynKernel, cand: u32, qn2: f64) -> f64 {
+    let row = k.codes.as_ptr().add(cand as usize * k.bytes);
+    dyn_key_fma_avx512_row(k, row, k.dn2[cand as usize], qn2)
+}
+
+// Row-pointer form shared by greedy_dyn (CSR codes) and greedy_dyn_coloc (colocated slot).
+// Identical instruction sequence & FP order => bit-identical keys regardless of where the row lives.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn dyn_key_fma_avx512_row(k: &DynKernel, row: *const u8, dn2v: f32, qn2: f64) -> f64 {
     use std::arch::x86_64::*;
     let bytes = k.bytes;
     let bp = k.bytes_pad;
-    let row = k.codes.as_ptr().add(cand as usize * bytes);
     let qs = k.qs.as_ptr();
     let m3 = _mm512_set1_epi64(3);
     let mut acc0 = _mm512_setzero_pd();
@@ -386,14 +398,26 @@ unsafe fn dyn_key_fma_avx512(k: &DynKernel, cand: u32, qn2: f64) -> f64 {
     let mut a = [0f64; 8];
     _mm512_storeu_pd(a.as_mut_ptr(), s);
     let dot = a.iter().sum::<f64>() + tail + k.qconst;
-    qn2 + k.dn2[cand as usize] as f64 - 2.0 * dot
+    qn2 + dn2v as f64 - 2.0 * dot
+}
+
+// Coloc transpose: byte g of slot t's code lives at rowb[cbase + slot_t*slot_b + g].
+#[cfg(target_arch = "x86_64")]
+fn build_blk8_dyn_coloc(rowb: &[u8], cbase: usize, slots: &[u32; 8], slot_b: usize, bytes: usize, blk: &mut [u8]) {
+    for (t, &sl) in slots.iter().enumerate() {
+        let so = cbase + sl as usize * slot_b;
+        let row = &rowb[so..so + bytes];
+        for (g, &b) in row.iter().enumerate() {
+            blk[g * 8 + t] = b;
+        }
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn dyn_key_batch8_avx2(
     k: &DynKernel,
-    cands: &[u32; 8],
+    dn2s: &[f32; 8],
     qn2: f64,
     blk: &[u8],
     bytes: usize,
@@ -430,7 +454,7 @@ unsafe fn dyn_key_batch8_avx2(
     _mm256_storeu_pd(a.as_mut_ptr(), acc0);
     _mm256_storeu_pd(a.as_mut_ptr().add(4), acc1);
     for t in 0..8 {
-        out[t] = qn2 + k.dn2[cands[t] as usize] as f64 - 2.0 * a[t];
+        out[t] = qn2 + dn2s[t] as f64 - 2.0 * a[t];
     }
 }
 
@@ -524,8 +548,14 @@ fn greedy_dyn(
                         while i + 8 <= fresh.len() {
                             let c8: &[u32; 8] = fresh[i..i + 8].try_into().unwrap();
                             build_blk8_dyn(k.codes, k.bytes, c8, &mut blk);
+                            let dn2s = [
+                                k.dn2[c8[0] as usize], k.dn2[c8[1] as usize],
+                                k.dn2[c8[2] as usize], k.dn2[c8[3] as usize],
+                                k.dn2[c8[4] as usize], k.dn2[c8[5] as usize],
+                                k.dn2[c8[6] as usize], k.dn2[c8[7] as usize],
+                            ];
                             unsafe {
-                                dyn_key_batch8_avx2(k, c8, qn2, &blk, k.bytes, &mut keys);
+                                dyn_key_batch8_avx2(k, &dn2s, qn2, &blk, k.bytes, &mut keys);
                             }
                             for t in 0..8 {
                                 let kn = ordmap(keys[t]);
@@ -539,6 +569,154 @@ fn greedy_dyn(
                 }
                 for &nb in fresh[i..].iter() {
                     let kn = ordmap(k.key(nb, qn2));
+                    if res.len() < ef || kn < thr {
+                        cand.push((kn, nb));
+                    }
+                }
+            }
+        }
+    }
+    let mut keyed: Vec<(f64, u32)> = res
+        .a
+        .iter()
+        .map(|&(m, id)| {
+            let b = if m & (1u64 << 63) != 0 { m & !(1u64 << 63) } else { !m };
+            (f64::from_bits(b), id)
+        })
+        .collect();
+    keyed.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    DynWalkOut {
+        pool: keyed.iter().map(|&(_, id)| id).collect(),
+        pool_keys: keyed.iter().map(|&(k, _)| k).collect(),
+        evals,
+    }
+}
+
+// ---------- GENERIC-D COLOC WALKER (2026-12-13, turbo for all sizes) ----------
+// Per-edge target-code colocation for runtime d (any d % 4 == 0). Coloc2::parse has
+// already proven every edge id matches g.to in exact CSR order and every sampled
+// code/dn2 byte matches codes2bit.u8 / dec_norm2.f32. This walker mirrors greedy_dyn
+// step-for-step (same Heap4 pair, same sort/dedup/visited order, same DynKernel LUT /
+// AVX-512 FMA / AVX2 batch-8 math) so keys and answers are bit-identical to coloc=OFF.
+const CLOC_HDR: usize = 64;
+
+fn greedy_dyn_coloc(
+    g: &Graph,
+    k: &DynKernel,
+    cl: &Coloc2,
+    qn2: f64,
+    ef: usize,
+    visited: &mut Visited,
+) -> DynWalkOut {
+    let mut cand = Heap4Min::with_capacity(ef + 64);
+    let mut res = Heap4Max::with_capacity(ef + 1);
+    let ordmap = |x: f64| -> u64 {
+        let b = x.to_bits();
+        if (b as i64) < 0 { !b } else { b | (1u64 << 63) }
+    };
+    let k0 = k.key(g.medoid, qn2);
+    cand.push((ordmap(k0), g.medoid));
+    visited.set(g.medoid);
+    let mut evals = 0u64;
+    let mut fresh: Vec<(u32, u32)> = Vec::with_capacity(64); // (neighbor_id, slot_in_row)
+    let bytes = k.bytes;
+    let slot_b = cl.slot;
+    let row_b = cl.row;
+    let cbase = 4 * cl.k;
+    #[cfg(target_arch = "x86_64")]
+    let simd: u8 = if std::arch::is_x86_feature_detected!("avx512f") {
+        2
+    } else if std::arch::is_x86_feature_detected!("avx2") {
+        1
+    } else {
+        0
+    };
+    #[cfg(target_arch = "x86_64")]
+    let mut blk = vec![0u8; bytes * 8];
+    loop {
+        if cand.is_empty() {
+            break;
+        }
+        let (dck, c) = cand.pop();
+        if res.len() >= ef && dck > res.peek().0 {
+            break;
+        }
+        res.push((dck, c));
+        if res.len() > ef {
+            res.pop();
+        }
+        let (s, e) = (g.off[c as usize] as usize, g.off[c as usize + 1] as usize);
+        if e > s {
+            let rb0 = CLOC_HDR + c as usize * row_b;
+            let rowb = &cl.raw[rb0..rb0 + row_b];
+            fresh.clear();
+            for t in 0..(e - s) {
+                let nb = u32::from_le_bytes(rowb[t * 4..t * 4 + 4].try_into().unwrap());
+                if !visited.get(nb) {
+                    fresh.push((nb, t as u32));
+                }
+            }
+            if !fresh.is_empty() {
+                fresh.sort_unstable_by_key(|&(nb, _)| nb);
+                fresh.dedup_by_key(|&mut (nb, _)| nb);
+                for &(nb, _) in fresh.iter() {
+                    visited.set(nb);
+                }
+                evals += fresh.len() as u64;
+                let thr = if res.len() >= ef { res.peek().0 } else { u64::MAX };
+                let mut i = 0usize;
+                #[cfg(target_arch = "x86_64")]
+                if simd != 0 {
+                    use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+                    // The whole expansion is one sequential span — stride hints every 256B.
+                    let nbytes = cbase + (e - s) * slot_b;
+                    let mut o = 0usize;
+                    while o < nbytes {
+                        let p = unsafe { rowb.as_ptr().add(o) };
+                        unsafe { _mm_prefetch(p as *const i8, _MM_HINT_T0); }
+                        o += 256;
+                    }
+                    let mut keys = [0f64; 8];
+                    if simd == 2 {
+                        // M3 FMA path: per-candidate straight from the colocated slot.
+                        for &(nb, sl) in fresh.iter() {
+                            let so = cbase + sl as usize * slot_b;
+                            let dn2v = f32::from_le_bytes(rowb[so + bytes..so + slot_b].try_into().unwrap());
+                            let rowp = unsafe { rowb.as_ptr().add(so) };
+                            let kn = ordmap(unsafe { dyn_key_fma_avx512_row(k, rowp, dn2v, qn2) });
+                            if res.len() < ef || kn < thr {
+                                cand.push((kn, nb));
+                            }
+                        }
+                        i = fresh.len();
+                    } else {
+                        let mut slots = [0u32; 8];
+                        let mut dn2s = [0f32; 8];
+                        while i + 8 <= fresh.len() {
+                            for t in 0..8 {
+                                let sl = fresh[i + t].1;
+                                slots[t] = sl;
+                                let so = cbase + sl as usize * slot_b;
+                                dn2s[t] = f32::from_le_bytes(rowb[so + bytes..so + slot_b].try_into().unwrap());
+                            }
+                            build_blk8_dyn_coloc(rowb, cbase, &slots, slot_b, bytes, &mut blk);
+                            unsafe {
+                                dyn_key_batch8_avx2(k, &dn2s, qn2, &blk, bytes, &mut keys);
+                            }
+                            for t in 0..8 {
+                                let kn = ordmap(keys[t]);
+                                if res.len() < ef || kn < thr {
+                                    cand.push((kn, fresh[i + t].0));
+                                }
+                            }
+                            i += 8;
+                        }
+                    }
+                }
+                for &(nb, sl) in fresh[i..].iter() {
+                    let so = cbase + sl as usize * slot_b;
+                    let dn2v = f32::from_le_bytes(rowb[so + bytes..so + slot_b].try_into().unwrap());
+                    let kn = ordmap(k.key_row(&rowb[so..so + bytes], dn2v, qn2));
                     if res.len() < ef || kn < thr {
                         cand.push((kn, nb));
                     }
@@ -712,7 +890,11 @@ fn bench(ef: usize, nq_req: usize, passes: usize, d: &str) {
                 let k = kdyn.as_mut().unwrap();
                 k.prep(qp);
                 visited.clear();
-                let w = greedy_dyn(&e.g, k, qn2, ef, &mut visited);
+                let w = if let Some(cl) = e.coloc.as_ref() {
+                    greedy_dyn_coloc(&e.g, k, cl, qn2, ef, &mut visited)
+                } else {
+                    greedy_dyn(&e.g, k, qn2, ef, &mut visited)
+                };
                 (w.pool, w.pool_keys, w.evals)
             } else if let Some(cl) = e.coloc.as_ref() {
                 let k = k2.as_mut().unwrap();
@@ -878,7 +1060,11 @@ impl Walker {
             let k = self.kdyn.as_mut().unwrap();
             k.prep(&qr);
             self.visited.clear();
-            let w = greedy_dyn(&e.g, k, qn2, ef, &mut self.visited);
+            let w = if let Some(cl) = e.coloc.as_ref() {
+                greedy_dyn_coloc(&e.g, k, cl, qn2, ef, &mut self.visited)
+            } else {
+                greedy_dyn(&e.g, k, qn2, ef, &mut self.visited)
+            };
             (w.pool, w.pool_keys, w.evals)
         } else if let Some(cl) = e.coloc.as_ref() {
             let k = self.k2.as_mut().unwrap();
