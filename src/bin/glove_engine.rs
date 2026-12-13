@@ -1303,3 +1303,96 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coloc_key_parity_runtime_d() {
+        // Covers d=200 (50B), d=196 (49B — exercises 1-byte FMA tail), d=384 (96B), d=768 (192B).
+        for &d in &[200usize, 196, 384, 768] {
+            let bytes = d / 4;
+            let slot_b = bytes + 4;
+            let kmax = 13usize;
+            let n = 64usize;
+            let mut state = 0x1234_5678_9abc_def0u64;
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            };
+            let mut codes = vec![0u8; n * bytes];
+            let mut dn2 = vec![0f32; n];
+            for b in codes.iter_mut() {
+                *b = (next() & 0xff) as u8;
+            }
+            for v in dn2.iter_mut() {
+                *v = ((next() % 1000) as f32) / 1000.0;
+            }
+            let mu = vec![0.01f64; d];
+            let sigma = vec![0.02f64; d];
+            let mut k = DynKernel::new(&codes, &dn2, &mu, &sigma);
+            let qp: Vec<f64> = (0..d).map(|i| (i as f64) * 0.001 - 0.1).collect();
+            k.prep(&qp);
+            let qn2 = 0.37f64;
+
+            let mut rowb = vec![0u8; 4 * kmax + kmax * slot_b];
+            for t in 0..kmax {
+                let cand = (next() as usize % n) as u32;
+                rowb[t * 4..t * 4 + 4].copy_from_slice(&cand.to_le_bytes());
+                let so = 4 * kmax + t * slot_b;
+                rowb[so..so + bytes].copy_from_slice(&codes[cand as usize * bytes..(cand as usize + 1) * bytes]);
+                rowb[so + bytes..so + slot_b].copy_from_slice(&dn2[cand as usize].to_le_bytes());
+            }
+            let mut slots = [0u32; 8];
+            let mut dn2s = [0f32; 8];
+            let mut cands = [0u32; 8];
+            for t in 0..8 {
+                let sl = t % kmax;
+                slots[t] = sl as u32;
+                cands[t] = u32::from_le_bytes(rowb[sl * 4..sl * 4 + 4].try_into().unwrap());
+                let so = 4 * kmax + sl * slot_b;
+                dn2s[t] = f32::from_le_bytes(rowb[so + bytes..so + slot_b].try_into().unwrap());
+            }
+
+            // 1) Scalar LUT row vs CSR key — exact bit equality
+            for t in 0..kmax {
+                let cand = u32::from_le_bytes(rowb[t * 4..t * 4 + 4].try_into().unwrap());
+                let so = 4 * kmax + t * slot_b;
+                let dn2v = f32::from_le_bytes(rowb[so + bytes..so + slot_b].try_into().unwrap());
+                let a = k.key(cand, qn2);
+                let b = k.key_row(&rowb[so..so + bytes], dn2v, qn2);
+                assert_eq!(a.to_bits(), b.to_bits(), "scalar LUT mismatch d={d} t={t}");
+            }
+
+            // 2) AVX2 batch-8 coloc vs CSR scalar — exact bit equality
+            #[cfg(target_arch = "x86_64")]
+            if std::arch::is_x86_feature_detected!("avx2") {
+                let mut blk = vec![0u8; bytes * 8];
+                build_blk8_dyn_coloc(&rowb, 4 * kmax, &slots, slot_b, bytes, &mut blk);
+                let mut out = [0f64; 8];
+                unsafe { dyn_key_batch8_avx2(&k, &dn2s, qn2, &blk, bytes, &mut out); }
+                for t in 0..8 {
+                    let want = k.key(cands[t], qn2);
+                    assert_eq!(want.to_bits(), out[t].to_bits(), "avx2 mismatch d={d} t={t}");
+                }
+            }
+
+            // 3) AVX-512 FMA coloc row vs CSR FMA — exact bit equality
+            #[cfg(target_arch = "x86_64")]
+            if std::arch::is_x86_feature_detected!("avx512f") {
+                for t in 0..kmax {
+                    let cand = u32::from_le_bytes(rowb[t * 4..t * 4 + 4].try_into().unwrap());
+                    let so = 4 * kmax + t * slot_b;
+                    let dn2v = f32::from_le_bytes(rowb[so + bytes..so + slot_b].try_into().unwrap());
+                    let rowp = unsafe { rowb.as_ptr().add(so) };
+                    let a = unsafe { dyn_key_fma_avx512(&k, cand, qn2) };
+                    let b = unsafe { dyn_key_fma_avx512_row(&k, rowp, dn2v, qn2) };
+                    assert_eq!(a.to_bits(), b.to_bits(), "avx512 fma mismatch d={d} t={t}");
+                }
+            }
+        }
+    }
+}

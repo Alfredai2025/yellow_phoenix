@@ -665,8 +665,10 @@ use alloc::string::String;
 pub struct Coloc2 {
     pub raw: Vec<u8>,
     pub n: usize,
-    pub k: usize,   // max degree (slots per row)
-    pub row: usize, // 4*k + 54*k
+    pub k: usize,     // max degree (slots per row)
+    pub slot: usize,  // runtime slot stride = bytes2 + 4 (54 @ d=200, 100 @ d=384, 196 @ d=768)
+    pub bytes2: usize, // runtime 2-bit code payload = d/4
+    pub row: usize,   // 4*k + slot*k
 }
 
 impl Coloc2 {
@@ -674,7 +676,7 @@ impl Coloc2 {
     /// calling bin — no_std module discipline) against the LIVE
     /// graph/codes/dn2 (LFED tripwire class: size/oaths, full id-stream
     /// FNV + deg_total, 256 sampled rows' id/code/dn2 bytes). Loud refusal
-    /// on any mismatch.
+    /// on any mismatch. Runtime-d (2026-12-13): slot = d/4 + 4 for any d%4==0.
     pub fn parse(raw: Vec<u8>, g: &Graph, codes: &[u8], dn2: &[f32]) -> Result<Coloc2, String> {
         if raw.len() < CHDR || &raw[0..4] != b"CLOC" {
             return Err("bad magic (CLOC)".into());
@@ -689,8 +691,12 @@ impl Coloc2 {
         let row = u32::from_le_bytes(raw[24..28].try_into().unwrap()) as usize;
         let deg_total = u64::from_le_bytes(raw[28..36].try_into().unwrap());
         let fnv = u64::from_le_bytes(raw[36..44].try_into().unwrap());
-        if slot != SLOT54 || row != 4 * k + SLOT54 * k {
-            return Err(alloc::format!("bad k/slot/row: {k}/{slot}/{row}"));
+        if n == 0 || codes.len() % n != 0 {
+            return Err(alloc::format!("codes size {} not a multiple of n {n}", codes.len()));
+        }
+        let bytes2 = codes.len() / n;
+        if slot != bytes2 + 4 || row != 4 * k + slot * k {
+            return Err(alloc::format!("bad k/slot/row: {k}/{slot}/{row} (expected slot={})", bytes2 + 4));
         }
         if raw.len() != CHDR + n * row {
             return Err(alloc::format!("size {} != {}", raw.len(), CHDR + n * row));
@@ -732,18 +738,18 @@ impl Coloc2 {
             let base = CHDR + u * row;
             for t in 0..(e - s) {
                 let nb = u32::from_le_bytes(raw[base + t * 4..base + t * 4 + 4].try_into().unwrap());
-                let so = base + 4 * k + t * SLOT54;
-                if &raw[so..so + BYTES2]
-                    != &codes[nb as usize * BYTES2..(nb as usize + 1) * BYTES2]
+                let so = base + 4 * k + t * slot;
+                if &raw[so..so + bytes2]
+                    != &codes[nb as usize * bytes2..(nb as usize + 1) * bytes2]
                 {
                     return Err(alloc::format!("code mismatch u={u} t={t}"));
                 }
-                if &raw[so + BYTES2..so + SLOT54] != dn2[nb as usize].to_le_bytes() {
+                if &raw[so + bytes2..so + slot] != dn2[nb as usize].to_le_bytes() {
                     return Err(alloc::format!("dn2 mismatch u={u} t={t}"));
                 }
             }
         }
-        Ok(Coloc2 { raw, n, k, row })
+        Ok(Coloc2 { raw, n, k, slot, bytes2, row })
     }
 }
 
