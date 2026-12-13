@@ -36,11 +36,13 @@ API_URL = "https://api.siliconflow.com/v1/chat/completions"
 MODELS = {
     "mutation_design": "deepseek-ai/DeepSeek-V4-Pro",
     "gap_analysis": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "mechanism_extract": "deepseek-ai/DeepSeek-V4.1-Flash",
     "ping": "deepseek-ai/DeepSeek-V4.1-Flash",
 }
-MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "ping": 8}
+MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "mechanism_extract": 4000, "ping": 8}
 MAX_PAYLOAD_CHARS = 50_000  # cost guard: sandbox takes full files; big targets stay human
-MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "2000000"))
+# 2026-12-13 user word (Goal #26 rival study): monthly cap raised 2M -> 10M; 1M/day stop unchanged
+MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "10000000"))
 # 2026-12-01 user word: the brain is THE drive — daily budget 1M tokens, halt loudly at the ceiling
 DAILY_TOKEN_CAP = int(os.environ.get("LLM_DAILY_TOKEN_CAP", "1000000"))
 
@@ -68,6 +70,20 @@ SYSTEM_PROMPTS = {
         "learning goals distilled from the system's own low-confidence diary entries, "
         "rank them by leverage and specify the first concrete step for each of the top "
         "three. Be terse and concrete. This output is advisory only; a human gate decides."
+    ),
+    "mechanism_extract": (
+        "You are the rival-mechanism extractor for the Yellow Phoenix vector-search engine "
+        "(Rust 2-bit quantized graph ANN with exact f32 re-ranking). Given PUBLIC third-party "
+        "source code or paper excerpts (MIT/Apache/BSD rivals), extract concrete speed/memory/"
+        "recall mechanisms worth studying. Output ONLY a JSON array (no markdown fences, no prose). "
+        "Each item MUST have keys: name (short slug), rival, source_ref (exact repo:file:function "
+        "or paper section from the excerpt — never invent citations), license, mechanism "
+        "(2-4 sentences on HOW it works), invariants (what must hold for correctness), "
+        "target_rust_file (one of src/glove2_kernel.rs, src/bin/glove_engine.rs, "
+        "src/bin/pq_vamana.rs, or none), expected_effect ({\"qps\": \"...\", \"recall\": \"...\", "
+        "\"ram\": \"...\"} — every gain MUST be prefixed UNVERIFIED-ESTIMATE:), risk (low|medium|high), "
+        "impl_sketch (1-3 concrete Rust implementation steps). If no real mechanism is present, "
+        "output []."
     ),
     "ping": "You are a connectivity check. Answer with exactly what is asked.",
 }

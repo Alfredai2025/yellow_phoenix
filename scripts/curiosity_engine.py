@@ -139,13 +139,35 @@ def generate_learning_goals(gaps):
 def main():
     gaps = analyze_diary()
     goals = generate_learning_goals(gaps)
-    if not goals:
+    # 2026-12-13 fix (Goal #26 wipe): NEVER overwrite user-pinned / source=user goals
+    # (previously open(OUT, "w") erased user orders on every yp-selfq run).
+    pinned, pinned_domains = [], set()
+    if OUT.exists():
+        try:
+            import shutil, time as _t
+            shutil.copy2(OUT, str(OUT) + ".bak")
+            for line in OUT.read_text().splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    g = json.loads(line)
+                except Exception:
+                    continue
+                if (g.get("source") == "user" or g.get("pinned") is True) and g.get("domain") not in pinned_domains:
+                    pinned.append(g)
+                    pinned_domains.add(g.get("domain"))
+        except Exception as e:
+            print(f"warning: could not preserve pinned goals: {e}")
+    if not goals and not pinned:
         print(f"diary analyzed: {len(gaps)} gaps, 0 goals — no goals proposed")
         return
+    kept = [g for g in goals if g.domain not in pinned_domains]
     with open(OUT, "w") as f:
-        for g in goals:
+        for g in pinned:
+            f.write(json.dumps(g) + "\n")
+        for g in kept:
             f.write(json.dumps(g.__dict__) + "\n")
-    print(f"diary analyzed: {len(gaps)} gaps → {len(goals)} goals proposed → {OUT}")
+    print(f"diary analyzed: {len(gaps)} gaps → {len(pinned)} pinned kept + {len(kept)} new goals → {OUT}")
 
 
 if __name__ == "__main__":

@@ -64,11 +64,12 @@ def main() -> int:
         items = []
         for p in picks:
             pid = str(p.get("pid") or p.get("id") or "")
-            url = p.get("oa_url") or p.get("pdf_url") or ""
-            if pid and url:
-                items.append({"pid": pid, "source": "arxiv", "oa_url": url})
+            # 2026-12-13 fix: pick_from_search returns {pid, idtype, ...}, NOT oa_url.
+            # deep_fetch resolves OA locations itself via resolve_oa_location(pid, idtype).
+            if pid and not p.get("already_shelved"):
+                items.append({"pid": pid, "idtype": p.get("idtype", "arxiv")})
         if not items:
-            print(f"  '{q}': {len(picks)} candidates, none with OA urls")
+            print(f"  '{q}': {len(picks)} candidates, all already shelved or empty")
             continue
         try:
             res = rm.fetch_batch(items, limit=PICKS_PER_GOAL)

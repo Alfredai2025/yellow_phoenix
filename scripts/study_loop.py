@@ -35,6 +35,7 @@ YP_FLUID_LOAD_CAP (default 10) -> idle; no NEW starts while guarded (runs alread
 wrap2 orchestrator's own heavy-job wait handles the window). STOP file
 /root/yellow_phoenix/STOP_FLUID parks the loop (work stops; the process waits and resumes when it clears — Restart=always would flap on exit).
 """
+import json
 import os
 import sqlite3
 import subprocess
@@ -62,7 +63,32 @@ ORGANS = {  # name -> systemd unit (the EXISTING entrypoints, unchanged)
     "experiments": "yp-experiments.service",
     "learnings": "yp-learnings.service",
     "selfq": "yp-selfq.service",
+    "rival_study": "yp-rival-study.service",
 }
+RIVAL_STATE = REPO_ROOT / "data" / "rival_study" / "state.json"
+RIVAL_GAP = int(os.environ.get("YP_STUDY_RIVAL_GAP_S", "120"))
+
+
+def _rival_due():
+    """Active engine_speed / rival-study goal in curiosity_goals.jsonl not yet completed."""
+    try:
+        if RIVAL_STATE.exists() and json.loads(RIVAL_STATE.read_text()).get("goal26_completed"):
+            return False
+        if not GOALS.exists():
+            return False
+        for line in GOALS.read_text().splitlines():
+            if not line.strip():
+                continue
+            try:
+                g = json.loads(line)
+            except Exception:
+                continue
+            if (g.get("domain") in ("engine_speed", "rival_study")
+                    and g.get("status") in ("active", "proposed", "pending")):
+                return True
+    except Exception:
+        return False
+    return False
 
 
 def say(msg):
@@ -191,11 +217,16 @@ def _debts(st, now):
           and now - st.get("selfq_last_start", 0) >= SELF_Q_GAP):
         out.append(("selfq", f"experience+{rowid - st['selfq_rowid']}"))
 
+    if _svc_active(ORGANS["rival_study"]):
+        st["rival_last_start"] = now
+    elif _rival_due() and now - st.get("rival_last_start", 0) >= RIVAL_GAP:
+        out.append(("rival_study", "engine_speed"))
+
     return out, rowid
 
 
-# debt-clock state keys are short prefixes (exp_/learn_/selfq_), matching _debts
-_PREFIX = {"experiments": "exp", "learnings": "learn", "selfq": "selfq"}
+# debt-clock state keys are short prefixes (exp_/learn_/selfq_/rival_), matching _debts
+_PREFIX = {"experiments": "exp", "learnings": "learn", "selfq": "selfq", "rival_study": "rival"}
 
 
 def one_beat(st):
