@@ -325,11 +325,11 @@ def ensure_generalization_fixtures() -> dict:
         ready = d / ".ready"
         if not ready.exists():
             d.mkdir(parents=True, exist_ok=True)
-            for item in ("payload.f32", "codes2bit.u8", "dec_norm2.f32", "est_meta.json",
-                         "rot_P.f32", "coloc2bit.bin"):
-                src = CALIB_DIR / item
-                dst = d / item
-                if src.exists() and not dst.exists():
+            for src in CALIB_DIR.iterdir():
+                if src.name in ("queries.f32", "gt100.u32") or ".bak" in src.name:
+                    continue
+                dst = d / src.name
+                if not dst.exists():
                     os.symlink(src, dst)
             qs.astype("<f4").tofile(d / "queries.f32")
             _exact_gt(payload, qs).tofile(d / "gt100.u32")
