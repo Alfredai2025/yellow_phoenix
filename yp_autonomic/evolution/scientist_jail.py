@@ -58,6 +58,7 @@ run("mount", "--bind", rw_root, rw_root)
 run("mount", "-o", "remount,bind,rw", rw_root)
 os.environ["CARGO_HOME"] = cargo_home
 os.environ["HOME"] = cargo_home
+os.environ["RUSTUP_HOME"] = "/root/.rustup"
 os.execvp("prlimit", ["prlimit", *cmd])
 """
 
