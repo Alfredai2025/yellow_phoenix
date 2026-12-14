@@ -71,6 +71,48 @@ def extract_diff(raw: str) -> str:
     return s[i:].strip() + "\n" if i >= 0 else ""
 
 
+_GENERIC_FN_NAMES = {"new", "main", "default", "fmt", "clone", "drop", "len", "is_empty",
+                     "from", "into", "get", "set", "run", "load", "save", "parse", "test"}
+
+
+def _caller_context(target_files: list, orig_files: dict, max_chars: int = 5500) -> str:
+    """Grep all OTHER crate files (src/, benches/, examples/) for calls to functions defined in
+    the target file(s), so the LLM never breaks sibling binaries like u2_bench / pq_micro (2026-12-14).
+    Pure-Python scan (~40 .rs files, <15ms), skips .bak files."""
+    fn_names = set()
+    for code in orig_files.values():
+        for m in re.finditer(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?fn\s+([A-Za-z0-9_]+)", code):
+            name = m.group(1)
+            if name not in _GENERIC_FN_NAMES and not name.startswith("test_"):
+                fn_names.add(name)
+    if not fn_names:
+        return "(no non-generic top-level functions in target files)"
+    call_re = re.compile(r"\b(" + "|".join(sorted(map(re.escape, fn_names), key=len, reverse=True)[:40]) + r")\s*(?:::\s*<[^>]+>)?\s*\(")
+    skip_dirs = {str((ROOT / f).resolve()) for f in target_files}
+    hits = []
+    scan_roots = [ROOT / "src"]
+    for extra in ("benches", "examples"):
+        if (ROOT / extra).is_dir():
+            scan_roots.append(ROOT / extra)
+    for sroot in scan_roots:
+        for p in sorted(sroot.rglob("*.rs")):
+            if ".bak" in p.name or str(p.resolve()) in skip_dirs:
+                continue
+            try:
+                for ln_no, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                    st = line.strip()
+                    if st.startswith("//") or re.match(r"^(?:pub\s+)?(?:unsafe\s+)?fn\s", st):
+                        continue
+                    if call_re.search(line):
+                        rel = p.relative_to(ROOT)
+                        hits.append(f"{rel}:{ln_no}: {st[:150]}")
+                        if sum(len(h) for h in hits) >= max_chars:
+                            return "\n".join(hits)
+            except Exception:
+                continue
+    return "\n".join(hits) if hits else "(no external callers found in src/, benches/, examples/)"
+
+
 def _top_level_blocks(orig: str):
     starts = [m.start() for m in re.finditer(
         r"(?m)^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|impl|fn|unsafe\s+fn|const|static)\b", orig)]
@@ -175,8 +217,11 @@ def draft_patch(card: dict, plan: dict = None):
         f"loads/alloc) IS allowed; std::process/fs/net/env, extern \"C\", asm!, libc are FORBIDDEN. "
         f"YOU MUST INCLUDE the required custom #[test] function in the diff (inside #[cfg(test)] mod tests "
         f"or the file's existing test module) proving the mechanism's invariant. "
+        f"CRITICAL: `cargo check --bins` compiles ALL sibling binaries too — preserve every function signature "
+        f"used by EXTERNAL CALLERS below (or add a compatible wrapper / update all callers in the same diff). "
         f"If a needed function is NOT shown above, output exactly: NEED_CONTEXT: <exact_function_name>."
     )
+    caller_ctx = _caller_context(targets, orig_files)
     raw, need_fn = "", ""
     per_budget = max(16_000, 40_000 // len(targets))
     for attempt in range(2):
@@ -184,7 +229,8 @@ def draft_patch(card: dict, plan: dict = None):
             f"=== TARGET FILE: {rel} ===\n" + _excerpt_for_card(orig_files[rel], card, budget=per_budget, extra_fn=need_fn)
             for rel in targets)
         payload = ("MECHANISM CARD + EXPERIMENT PLAN:\n" + json.dumps(brief, ensure_ascii=False)
-                   + rules + "\n\n" + excerpts)
+                   + rules + "\n\n=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n"
+                   + caller_ctx + "\n\n" + excerpts)
         raw = lc.consult("rust_patch", payload)
         need = re.match(r"\s*NEED_CONTEXT:\s*([A-Za-z0-9_]+)", raw)
         if need and attempt == 0:
@@ -210,10 +256,13 @@ def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
     excerpts = "\n\n".join(
         f"=== CURRENT BROKEN FILE: {rel} ===\n" + _excerpt_for_card(code, card, budget=max(14_000, 36_000 // len(files)))
         for rel, code in files.items())
+    caller_ctx = _caller_context(list(files), {rel: (ROOT / rel).read_text(encoding="utf-8")
+                                               for rel in files if (ROOT / rel).exists()})
     payload = (
         f"Your previous Rust patch failed `cargo check`. Fix ONLY the compile errors.\n"
         f"Mechanism goal: {card.get('name')} — {str(card.get('mechanism', ''))[:350]}\n"
-        f"COMPILER DIAGNOSTICS (tail):\n{err[-3500:]}\n\n{excerpts}\n\n"
+        f"COMPILER DIAGNOSTICS (tail):\n{err[-3500:]}\n\n"
+        f"=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n{caller_ctx}\n\n{excerpts}\n\n"
         f"Output ONLY a unified diff (--- a/<path> / +++ b/<path>) against the CURRENT BROKEN FILES above, "
         f"with 3 lines of EXACT VERBATIM context (never include [LINES ...] markers). Keep it SMALL (<120 lines). "
         f"Preserve ALL #[test] functions (including the new custom test). No std::process/fs/net/env, extern \"C\", asm!, libc."
