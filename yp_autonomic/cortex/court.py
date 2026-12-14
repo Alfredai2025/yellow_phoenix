@@ -7,6 +7,28 @@ from typing import Dict, Optional
 logger = logging.getLogger("yp.autonomic.court")
 
 
+def _repeat_breaker(action_type: str, target: str) -> bool:
+    """Return True if the latest 5 court-ledger entries for this action/target are failures."""
+    try:
+        import os as _os
+        import sqlite3 as _sq
+        _db = _os.path.abspath(_os.path.join(
+            _os.path.dirname(__file__), "..", "..", "data", "yp_autonomic.db"))
+        _con = _sq.connect("file:" + _db + "?mode=ro", uri=True)
+        try:
+            rows = _con.execute(
+                "SELECT error FROM actions WHERE action_type=? AND target=? "
+                "ORDER BY timestamp DESC LIMIT 5",
+                (action_type, target)).fetchall()
+        finally:
+            _con.close()
+        if len(rows) < 5:
+            return False
+        return all(r[0] is not None and str(r[0]).strip() != "" for r in rows)
+    except Exception:
+        return False
+
+
 @dataclass
 class Verdict:
     passed: bool
@@ -30,6 +52,12 @@ class Court:
         action_type = getattr(decision, "action_type", "unknown")
         target = getattr(decision, "target", "unknown")
         context = getattr(decision, "context", {}) or {}
+
+        # Repeat breaker: deny if the latest 5 ledger entries for this action/target
+        # are all failures — cuts failure loops at the gate.
+        if _repeat_breaker(action_type, target):
+            logger.warning(f"court: repeat_breaker {target} (n>=5)")
+            return Verdict(False, f"court: repeat_breaker {target} (n>=5)", 0.0)
 
         # Rule 1: Destructive actions need evidence
         destructive = ("restart", "stop", "kill", "delete", "rollback", "patch")

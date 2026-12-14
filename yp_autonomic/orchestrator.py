@@ -134,6 +134,7 @@ def main():
         from yp_autonomic.sensors.query_load import QueryLoadSensor
         from yp_autonomic.sensors.metacognition import MetacognitionSensor  # 2026-12-01 (server-Kimi design)
         from yp_autonomic.sensors.hardware import HardwareSense  # 2026-12-02 (user word "build it")
+        from yp_autonomic.sensors.curiosity_drive import CuriosityDriveSensor  # 2026-12-14 (HB32 wired)
         from yp_autonomic.actuators import ProcessActuator, DatabaseActuator, NotifyActuator, ExperimentActuator
         from yp_autonomic.actuators.auto_rewire import AutoRewireActuator
         from yp_autonomic.actuators.rebuild_hnsw import RebuildHNSWActuator
@@ -143,7 +144,7 @@ def main():
             SystemHygieneSensor(), DatabaseHealthSensor(), ServiceHealthSensor(), ResourcePressureSensor(),
             EncoderDriftSensor(), ImprovementSensor(), SafetyGuardianSensor(), PreventionSensor(),
             GeometricHealthSensor(), GrowthSensor(), WiringHealthSensor(), ModuleDiscoverySensor(),
-            QueryLoadSensor(), MetacognitionSensor(), HardwareSense(),
+            QueryLoadSensor(), MetacognitionSensor(), HardwareSense(), CuriosityDriveSensor(),
         ]
         actuators = {
             "process": ProcessActuator(),

@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""rust_sandbox.py — Upgrade 1 driver (2026-12-14).
+
+Takes ONE rival Mechanism Card (or --baseline-check for an unmodified copy),
+drafts a candidate Rust patch via llm_consult('rust_patch'), applies it ONLY
+inside a tempdir sandbox copy, runs cargo test + build + A/B recall/QPS/RAM
+benchmark, and writes a measured report + .patch.
+
+HARD BOUNDARIES (user law 2026-12-13):
+  - NEVER modifies /root/yellow_phoenix/src/ or its live target/ binary.
+  - NEVER promotes (no SelfModificationSandbox.propose call exists here).
+  - NEVER uploads or pushes anywhere.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(os.environ.get("YP_BASE_DIR", "/root/yellow_phoenix"))
+sys.path.insert(0, str(ROOT))
+from yp_autonomic import llm_consult as lc  # noqa: E402
+from yp_autonomic.evolution.rust_testbed import (  # noqa: E402
+    ALLOWED_FILES, RESULTS_DIR, RustSandboxTestbed,
+)
+
+
+def extract_diff(raw: str) -> str:
+    s = raw.strip()
+    if s.startswith("CANNOT_PORT"):
+        return s
+    s = re.sub(r"^```(?:diff|patch)?\s*|\s*```$", "", s, flags=re.I | re.S).strip()
+    i = s.find("--- a/")
+    if i < 0:
+        i = s.find("diff --git")
+    return s[i:].strip() + "\n" if i >= 0 else ""
+
+
+def _excerpt_for_card(orig: str, card: dict, budget: int = 42_000) -> str:
+    """Pack imports + top-level Rust items most relevant to the card within budget."""
+    if len(orig) <= budget:
+        return orig
+    head = orig[:2200]
+    starts = [m.start() for m in re.finditer(r"(?m)^(?:pub\s+)?(?:struct|enum|impl|fn|unsafe\s+fn|const|static)\b", orig)]
+    blocks = []
+    for i, s in enumerate(starts):
+        e = starts[i + 1] if i + 1 < len(starts) else len(orig)
+        if s < 2200:
+            continue
+        blocks.append((s, e, orig[s:e]))
+    kws = set(re.findall(r"[a-zA-Z_]{4,}", (str(card.get("name", "")) + " " + str(card.get("mechanism", ""))).lower()))
+    must = ("greedy_dyn", "greedy2c", "Walker", "Visited", "DynKernel", "Heap4", "load_engine")
+    def score(b):
+        txt = b[2].lower()
+        return sum(txt.count(k) for k in kws) + 50 * sum(m in b[2] for m in must)
+    ranked = sorted(blocks, key=score, reverse=True)
+    chosen, used = [], len(head)
+    for b in ranked:
+        if used + len(b[2]) + 40 > budget:
+            continue
+        chosen.append(b)
+        used += len(b[2]) + 40
+    chosen.sort(key=lambda b: b[0])
+    body = "\n".join(f"// --- excerpt lines {orig[:s].count(chr(10))+1}+ ---\n" + t for s, _, t in chosen)
+    return head + "\n// ... (unrelated items omitted for brevity) ...\n" + body
+
+
+def draft_patch(card: dict):
+    rel = str(card.get("target_rust_file") or "")
+    if rel not in ALLOWED_FILES:
+        return None, f"target_rust_file {rel!r} not in sandbox allowlist {sorted(ALLOWED_FILES)}"
+    orig = (ROOT / rel).read_text(encoding="utf-8")
+    brief = {
+        "name": card.get("name"), "rival": card.get("rival"),
+        "source_ref": card.get("source_ref"), "mechanism": str(card.get("mechanism", ""))[:700],
+        "invariants": str(card.get("invariants", ""))[:350],
+        "impl_sketch": str(card.get("impl_sketch", ""))[:500],
+        "target_rust_file": rel,
+    }
+    excerpt = _excerpt_for_card(orig, card)
+    payload = (
+        "MECHANISM CARD (public rival research):\n" + json.dumps(brief, ensure_ascii=False)
+        + f"\n\nCURRENT SANDBOX TARGET FILE EXCERPT ({rel}):\n" + excerpt
+    )
+    raw = lc.consult("rust_patch", payload)
+    if raw.strip().startswith("CANNOT_PORT"):
+        return None, raw.strip()
+    diff = extract_diff(raw)
+    if not diff:
+        return None, "LLM did not return a unified diff"
+    # Materialize patched content via `git apply` inside a throwaway temp copy ONLY
+    with tempfile.TemporaryDirectory(prefix="yp_diff_check_") as td:
+        tp = Path(td) / rel
+        tp.parent.mkdir(parents=True, exist_ok=True)
+        tp.write_text(orig)
+        r = subprocess.run(["patch", "-p1", "--fuzz=3", "--no-backup-if-mismatch", "-s"], input=diff,
+                           cwd=td, capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            r = subprocess.run(["git", "apply", "--recount", "-C1", "--whitespace=nowarn", "-"], input=diff,
+                               cwd=td, capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            return None, f"diff did not apply cleanly: {(r.stderr or '')[:300]}"
+        return {rel: tp.read_text(encoding="utf-8")}, "ok"
+
+
+def write_report(variant_id: str, card: dict, res: dict):
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f"# Rust Sandbox Result — {variant_id}",
+        f"- **Card:** `{card.get('name')}` ({card.get('rival')}) · Source: `{card.get('source_ref')}`",
+        f"- **Status / Verdict:** `{res.get('status')}` / **`{res.get('verdict', 'N/A')}`**",
+        f"- **Basis:** isolated tempdir copy, dedicated CARGO_TARGET_DIR, offline cargo, "
+        f"GloVe-200 calibration ({res.get('nq', 200)}q, ef={res.get('ef')}, 2 alternating pairs, 1 thread)",
+    ]
+    if res.get("status") == "completed":
+        lines += [
+            f"- **QPS:** baseline **{res['qps_base']}** → candidate **{res['qps_new']}** (**{res['speedup']}×**) on Xeon Silver 4216 VM",
+            f"- **Recall@100:** baseline {res['recall_base']} → candidate {res['recall_new']}",
+            f"- **Peak RSS:** baseline {res['rss_base_mb']} MB → candidate {res['rss_new_mb']} MB",
+            f"- **Answer FNV:** baseline `{res['fnv_base']}` → candidate `{res['fnv_new']}`",
+        ]
+    else:
+        lines.append(f"- **Detail:** `{res.get('error', res.get('stage', '?'))}`")
+    lines += [
+        "",
+        "**PROMOTION:** NONE — live `/root/yellow_phoenix/src/` and `target/` untouched. "
+        "Human decision required to apply any `.patch`.",
+    ]
+    out = RESULTS_DIR / f"{variant_id}.md"
+    out.write_text("\n".join(lines) + "\n")
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--card", help="path to data/rival_study/cards/<card>.json")
+    ap.add_argument("--baseline-check", action="store_true",
+                    help="verify unmodified engine compiles/tests/benches identically in sandbox")
+    ap.add_argument("--ef", type=int, default=5120)
+    ap.add_argument("--nq", type=int, default=200)
+    args = ap.parse_args()
+
+    tb = RustSandboxTestbed()
+    if args.baseline_check:
+        vid = f"baseline_check_{int(time.time())}"
+        files = {"src/bin/glove_engine.rs": (ROOT / "src/bin/glove_engine.rs").read_text()}
+        res = tb.run_variant(vid, files, ef=args.ef, nq=args.nq)
+        rep = write_report(vid, {"name": "baseline_sanity_check", "rival": "self",
+                                 "source_ref": "src/bin/glove_engine.rs"}, res)
+        print(json.dumps(res, indent=1))
+        print("REPORT:", rep)
+        return
+
+    if not args.card:
+        ap.error("--card or --baseline-check required")
+    card = json.loads(Path(args.card).read_text())
+    vid = f"{re.sub(r'[^a-z0-9]+', '_', card.get('name', 'card').lower())[:40]}_{int(time.time())}"
+    files, why = draft_patch(card)
+    if files is None:
+        res = {"status": "skipped", "stage": "draft", "error": why}
+    else:
+        res = tb.run_variant(vid, files, ef=args.ef, nq=args.nq)
+    rep = write_report(vid, card, res)
+    subprocess.run(["/root/yp_notify.sh",
+                    f"Rust sandbox {res.get('verdict', res.get('status'))}: {card.get('name')}",
+                    f"{rep} | speedup={res.get('speedup')} recall={res.get('recall_new')}"],
+                   capture_output=True, timeout=60)
+    print(json.dumps(res, indent=1))
+    print("REPORT:", rep)
+
+
+if __name__ == "__main__":
+    main()

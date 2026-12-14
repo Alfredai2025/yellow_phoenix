@@ -372,3 +372,26 @@ class AutonomicMemory:
                 "SELECT * FROM learnings WHERE pattern_hash = ?", (pattern,)
             ).fetchone()
             return dict(row) if row else None
+
+    def _retrieval_margin(self, results: List[Dict], k: int = 5) -> List[Dict]:
+        """Compute top1-vs-topK distance gap and tag low-confidence results."""
+        if not results:
+            return results
+        # Sort by distance ascending; assume each result has a 'distance' key.
+        sorted_results = sorted(results, key=lambda r: r.get("distance", float("inf")))
+        if len(sorted_results) < 2:
+            return results
+        top1 = sorted_results[0].get("distance")
+        topk = sorted_results[min(k, len(sorted_results)) - 1].get("distance")
+        if top1 is None or topk is None:
+            return results
+        gap = topk - top1
+        low_confidence = gap < 0.05
+        if low_confidence:
+            for r in results:
+                r["low_confidence"] = True
+        logger.info(
+            f"Retrieval margin: top1={top1:.4f}, top{k}={topk:.4f}, "
+            f"gap={gap:.4f}, low_confidence={low_confidence}"
+        )
+        return results

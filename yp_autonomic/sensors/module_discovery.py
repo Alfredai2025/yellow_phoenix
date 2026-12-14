@@ -64,6 +64,7 @@ class ModuleDiscoverySensor(Sensor):
             finding["category"] = finding.get("category", "module_discovery")
             finding.setdefault("auto_fixable", finding["type"] == "missing_bridge")
             findings.append(finding)
+            logger.warning(f"Module discovery alarm: {finding.get('target')} status={finding.get('type')}")
         if self._suppressed_count > 0:
             logger.info(f"Suppressed {self._suppressed_count} duplicate finding(s) in this module discovery run.")
         return findings

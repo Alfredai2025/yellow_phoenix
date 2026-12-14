@@ -110,6 +110,8 @@ class AutonomicAgent:
             self.register_event_sensor(
                 WalWatchSensor(str(BASE_DIR / "data" / "yp_autonomic.db")))
             self.register_event_sensor(FailedUnitsSensor())
+            # 2026-12-14 enterprise: watch transient campaign workers (camp-*) too
+            self.register_event_sensor(FailedUnitsSensor(pattern="camp-*"))
         except Exception as e:
             logger.warning(f"[Phase5] Could not register fluid-5 event sensors: {e}")
 

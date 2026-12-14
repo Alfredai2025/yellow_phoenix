@@ -5,6 +5,7 @@ Detects patterns worth experimenting on: cascade misses, threshold drift.
 import os
 import re
 import time
+import sys
 import logging
 from pathlib import Path
 from typing import Dict, List, Any
@@ -31,6 +32,7 @@ class ImprovementSensor(Sensor):
         findings.extend(self._check_cascade_misses())
         findings.extend(self._check_threshold_drift())
         findings.extend(self._check_benchmark_regression())
+        findings.extend(self._cross_method_hint())
         return findings
 
     def _check_cascade_misses(self) -> List[Dict]:
@@ -111,3 +113,98 @@ class ImprovementSensor(Sensor):
         except Exception as e:
             logger.debug(f"Benchmark regression check failed: {e}")
         return findings
+
+    def _cross_method_hint(self) -> List[Dict]:
+        findings = []
+        topic_file = BASE_DIR / "data" / "topic_tallies.json"
+        method_file = BASE_DIR / "data" / "reading_room_methods.json"
+        hints_file = BASE_DIR / "data" / "improvement_hints.txt"
+        if not topic_file.exists() or not method_file.exists():
+            return findings
+        try:
+            import json
+            topic_data = json.loads(topic_file.read_text())
+            method_data = json.loads(method_file.read_text())
+
+            # Extract topics with confidence
+            topics = {}
+            if isinstance(topic_data, dict):
+                raw_topics = topic_data.get("topics", topic_data)
+                if isinstance(raw_topics, dict):
+                    for name, info in raw_topics.items():
+                        if isinstance(info, dict) and "confidence" in info:
+                            topics[name] = float(info["confidence"])
+                elif isinstance(raw_topics, list):
+                    for item in raw_topics:
+                        if isinstance(item, dict) and "name" in item and "confidence" in item:
+                            topics[item["name"]] = float(item["confidence"])
+            if not topics:
+                return findings
+
+            # Extract method shares
+            methods = {}
+            if isinstance(method_data, dict):
+                raw_methods = method_data.get("methods", method_data)
+                if isinstance(raw_methods, dict):
+                    for name, share in raw_methods.items():
+                        try:
+                            methods[name] = float(share)
+                        except (TypeError, ValueError):
+                            continue
+                elif isinstance(raw_methods, list):
+                    for item in raw_methods:
+                        if isinstance(item, dict) and "name" in item and "share" in item:
+                            try:
+                                methods[item["name"]] = float(item["share"])
+                            except (TypeError, ValueError):
+                                continue
+            if not methods:
+                return findings
+
+            # Top gap = lowest confidence topic; method = highest share
+            top_gap = min(topics, key=topics.get)
+            method = max(methods, key=methods.get)
+            hint = f"apply {method} to {top_gap}"
+
+            # Dedupe against existing hints
+            existing = set()
+            if hints_file.exists():
+                existing = set(hints_file.read_text().splitlines())
+            if hint in existing:
+                return findings
+
+            # Atomic append
+            hints_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = hints_file.with_suffix(".tmp")
+            with open(tmp_file, "w") as f:
+                if hints_file.exists():
+                    content = hints_file.read_text()
+                    f.write(content)
+                    if content and not content.endswith("\n"):
+                        f.write("\n")
+                f.write(hint + "\n")
+            os.replace(tmp_file, hints_file)
+
+            logger.info(f"improvement: cross_method={method}->{top_gap}")
+            findings.append({
+                "severity": "LOW",
+                "category": "improvement",
+                "type": "cross_method_hint",
+                "message": hint,
+                "target": "improvement_hints",
+                "auto_fixable": False,
+                "method": method,
+                "topic": top_gap,
+            })
+        except Exception as e:
+            logger.debug(f"Cross-method hint failed: {e}")
+        return findings
+
+
+if __name__ == "__main__":
+    sensor = ImprovementSensor()
+    findings = sensor.sense()
+    if not findings:
+        logger.info("improvement: soft-unknown (no candidates)")
+        print("status: unknown")
+        sys.exit(0)

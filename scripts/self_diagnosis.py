@@ -74,11 +74,11 @@ def main():
     # 3) failed systemd units (its own organs crash-looping on timers)
     try:
         out = subprocess.run(["systemctl", "list-units", "--failed", "--no-legend",
-                              "--no-pager", "yp-*"], capture_output=True, text=True,
+                              "--no-pager", "yp-*", "camp-*"], capture_output=True, text=True,
                              timeout=10).stdout
         for line in out.splitlines():
             parts = line.replace("●", " ").split()  # v1.4: systemctl's bullet ate parts[0]
-            if parts and parts[0].startswith("yp-"):
+            if parts and parts[0].startswith(("yp-", "camp-")):
                 unit = parts[0]
                 # v1.3 (teach-mode): attach WHY — the last error-ish journal line,
                 # so the brain can design a fix instead of guessing at a name.
@@ -139,6 +139,39 @@ def main():
                     "what": f"{unit} is in failed state" + (f" — last error: {why}" if why else ""),
                     "count_7d": None,
                     "hint": hint,
+                })
+    except Exception:
+        pass
+
+    # 3b) research campaign health (2026-12-14 enterprise): breaker trips, dead-man
+    # rescues, and chronic draft/compile failure rate feed the brain's priority agenda.
+    try:
+        cst = json.load(open(BASE / "data" / "research_campaign" / "state.json"))
+        if cst.get("breaker_tripped"):
+            problems.append({
+                "kind": "campaign_breaker_tripped",
+                "what": f"research_campaign breaker tripped: {cst.get('consecutive_infra_errors')} consecutive infra errors",
+                "count_7d": int(cst.get("consecutive_infra_errors") or 0),
+                "hint": "read `journalctl -u camp-worker -n 50`; fix the infra bug in scripts/research_campaign.py or scripts/rust_sandbox.py",
+            })
+        if int(cst.get("deadman_wakes") or 0) > 0:
+            problems.append({
+                "kind": "campaign_deadman_wake",
+                "what": f"camp-worker died holding MASTER_OFF {cst['deadman_wakes']}x (last {cst.get('last_deadman_wake_at')})",
+                "count_7d": int(cst["deadman_wakes"]),
+                "hint": "worker was SIGKILLed/OOM-killed or box rebooted mid-quiet-window; check MemoryMax=4G and RSS in journalctl -u camp-worker",
+            })
+        ledger_p = BASE / "data" / "research_campaign" / "ledger.jsonl"
+        if ledger_p.exists():
+            recent = [json.loads(l) for l in ledger_p.read_text().splitlines()[-10:] if l.strip()]
+            dfail = sum(1 for r in recent if r.get("campaign_verdict") == "FAIL"
+                        and r.get("stage") in ("draft", "compile_retries"))
+            if len(recent) >= 8 and dfail >= 7:
+                problems.append({
+                    "kind": "campaign_chronic_draft_failure",
+                    "what": f"research_campaign: {dfail}/{len(recent)} recent rival cards failed at draft/compile",
+                    "count_7d": dfail,
+                    "hint": "improve verbatim context packing or new-unsafe SIMD policy in scripts/rust_sandbox.py so valid mechanisms can compile",
                 })
     except Exception:
         pass

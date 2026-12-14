@@ -29,15 +29,22 @@ class DatabaseHealthSensor(Sensor):
 
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
+        alias_resolved = False
         for db_path in self._db_paths:
             if not db_path.exists():
-                continue
+                alias = self._resolve_alias(db_path)
+                if alias is not None:
+                    logger.info("database_health: alias=%s", alias)
+                    db_path = alias
+                    alias_resolved = True
+                else:
+                    continue
             findings.extend(self._check_integrity(db_path))
             findings.extend(self._check_wal_size(db_path))
             findings.extend(self._check_db_size(db_path))
             if db_path.name == "yp_autonomic.db":
                 findings.extend(self._check_schema(db_path))
-        if not findings:
+        if not findings and not alias_resolved:
             if not self._unknown_logged:
                 logger.info("database_health: no findings generated, emitting unknown status (reason: no databases found or all checks skipped)")
                 self._unknown_logged = True
@@ -51,11 +58,28 @@ class DatabaseHealthSensor(Sensor):
             })
         return findings
 
+    def _resolve_alias(self, db_path: Path) -> Path | None:
+        """Return the known sibling basename if it exists, else None."""
+        alias_names = {
+            "phoenix_arxiv_1m.db": "papers_arxiv_1m.db",
+            "papers_arxiv_1m.db": "phoenix_arxiv_1m.db",
+        }
+        alias_name = alias_names.get(db_path.name)
+        if alias_name is None:
+            return None
+        alias_path = db_path.with_name(alias_name)
+        if alias_path.exists():
+            return alias_path
+        return None
+
     def _check_integrity(self, db_path: Path) -> List[Dict]:
         findings = []
+        size = db_path.stat().st_size
         # Per-cycle full-btree integrity_check is O(DB size): a 7.7GB corpus
         # DB takes ~68s (Entries 750/751). Gate by size; large DBs on-demand.
-        if db_path.stat().st_size > 1_000_000_000:  # 1 GB
+        if size > 2 * 1024**3:  # 2 GiB
+            return self._bounded_integrity(db_path, size)
+        if size > 1_000_000_000:  # 1 GB
             findings.append({
                 "severity": "INFO",
                 "category": "database",
@@ -86,6 +110,37 @@ class DatabaseHealthSensor(Sensor):
                 "category": "database",
                 "type": "corruption",
                 "message": f"Could not check integrity of {db_path.name}: {e}",
+                "target": str(db_path),
+                "auto_fixable": False,
+                "db_name": db_path.name,
+            })
+        return findings
+
+    def _bounded_integrity(self, db_path: Path, size: int) -> List[Dict]:
+        """Run PRAGMA quick_check(1) for DBs over 2 GiB to bound runtime."""
+        findings = []
+        size_gb = size / (1024**3)
+        logger.info("database_health: quick_check size=%.2fGB", size_gb)
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=0.0)
+            result = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+            conn.close()
+            if result != "ok":
+                findings.append({
+                    "severity": "CRITICAL",
+                    "category": "database",
+                    "type": "corruption",
+                    "message": f"SQLite quick_check FAILED on {db_path.name}: {result}",
+                    "target": str(db_path),
+                    "auto_fixable": False,
+                    "db_name": db_path.name,
+                })
+        except Exception as e:
+            findings.append({
+                "severity": "HIGH",
+                "category": "database",
+                "type": "corruption",
+                "message": f"Could not quick_check {db_path.name}: {e}",
                 "target": str(db_path),
                 "auto_fixable": False,
                 "db_name": db_path.name,

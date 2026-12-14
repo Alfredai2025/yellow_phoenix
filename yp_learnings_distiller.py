@@ -8,6 +8,7 @@ existed (verified: zero INSERTs in the tree). Hourly, this distills the experien
 Idempotent upsert by pattern_hash. get_learning() starts finding wisdom immediately.
 """
 import hashlib
+import json
 import sqlite3
 import time
 from pathlib import Path
@@ -59,10 +60,42 @@ def main():
             (ph, sensor, category, r["action_type"], r["attempts"], r["successes"] or 0, rate, r["last_attempt"]),
         )
         written += 1
+
+    # 2026-12-14 enterprise: distill multi-day rival research campaign verdicts into
+    # the SAME learnings table (sensor=research_campaign, category=rival_mechanism).
+    ledger = BASE / "data" / "research_campaign" / "ledger.jsonl"
+    camp_written = 0
+    if ledger.exists():
+        agg = {}
+        for line in ledger.read_text().splitlines():
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            name = r.get("card_name")
+            if not name or r.get("campaign_verdict") not in ("WIN", "NO-GAIN", "FAIL"):
+                continue
+            a = agg.setdefault(name, {"attempts": 0, "successes": 0, "last_attempt": ""})
+            a["attempts"] += 1
+            if r["campaign_verdict"] == "WIN":
+                a["successes"] += 1
+            a["last_attempt"] = max(a["last_attempt"], r.get("ts", ""))
+        for name, a in agg.items():
+            pattern = f"research_campaign:rival_mechanism:{name}"
+            ph = hashlib.sha256(pattern.encode()).hexdigest()[:32]
+            rate = a["successes"] / a["attempts"] if a["attempts"] else 0.0
+            rw.execute(
+                "INSERT INTO learnings (pattern_hash, sensor, category, action_type, attempts, successes, success_rate, last_attempt) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(pattern_hash) DO UPDATE SET attempts=excluded.attempts, "
+                "successes=excluded.successes, success_rate=excluded.success_rate, last_attempt=excluded.last_attempt",
+                (ph, "research_campaign", "rival_mechanism", name, a["attempts"], a["successes"], rate, a["last_attempt"]),
+            )
+            camp_written += 1
     rw.commit()
     total = rw.execute("SELECT COUNT(*) FROM learnings").fetchone()[0]
     rw.close()
-    say(f"distilled {written} patterns; learnings table now holds {total} rows")
+    say(f"distilled {written} patterns (+{camp_written} campaign levers); learnings table now holds {total} rows")
 
 
 if __name__ == "__main__":

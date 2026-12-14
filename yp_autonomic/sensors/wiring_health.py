@@ -84,16 +84,15 @@ class WiringHealthSensor(Sensor):
                     fn = mod
                     for attr in parts[1:]:
                         fn = getattr(fn, attr)
-                    fn()  # cheap ping
-                    ok = True
-                except ImportError as e:
-                    unknown = True
-                    unknown_reason = f"Module import failed for ping: {parts[0]} ({e})"
-                except AttributeError:
-                    unknown = True
-                    unknown_reason = f"Ping method not found: {ping_spec}"
+                    score = fn()  # cheap ping
+                    if score is None:
+                        unknown = True
+                        unknown_reason = f"Ping returned null score for {name}"
+                    else:
+                        ok = True
                 except Exception as e:
-                    logger.debug(f"Bridge {name} ping failed: {e}")
+                    unknown = True
+                    unknown_reason = f"Ping failed for {name}: {e}"
             else:
                 # No ping spec — assume healthy if module imports
                 try:

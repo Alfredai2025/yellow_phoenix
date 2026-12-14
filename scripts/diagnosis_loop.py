@@ -64,16 +64,27 @@ def _sig(path):
         return None
 
 
+def _camp_health_sig():
+    """Health-relevant campaign fields ONLY (never last_heartbeat — that updates every 15s)."""
+    try:
+        import json as _json
+        st = _json.loads((REPO_ROOT / "data" / "research_campaign" / "state.json").read_text())
+        return (bool(st.get("breaker_tripped")), int(st.get("consecutive_infra_errors") or 0),
+                int(st.get("deadman_wakes") or 0), str(st.get("status", "")).split(":", 1)[0])
+    except Exception:
+        return None
+
+
 def _failed_units():
     """Set of failed yp-* unit names, or None when the probe fails (a failed
     probe must never look like a set change)."""
     try:
         out = subprocess.run(["systemctl", "list-units", "--failed",
-                              "--no-legend", "--no-pager", "yp-*"],
+                              "--no-legend", "--no-pager", "yp-*", "camp-*"],
                              capture_output=True, text=True, timeout=10).stdout
         return {l.replace("●", " ").split()[0]
                 for l in out.splitlines()
-                if l.strip() and l.replace("●", " ").split()[0].startswith("yp-")}
+                if l.strip() and l.replace("●", " ").split()[0].startswith(("yp-", "camp-"))}
     except Exception:
         return None
 
@@ -162,6 +173,12 @@ def one_beat(st):
             triggers.append("soak-changed")
         st["last_soak"] = soak
 
+    camp = _camp_health_sig()
+    if camp != st.get("last_camp"):
+        if st.get("last_camp") is not None:
+            triggers.append(f"camp-health:{camp}")
+        st["last_camp"] = camp
+
     if not OUT.exists():
         triggers.append("mirror-missing")
 
@@ -213,6 +230,8 @@ def _interruptible_sleep(delay, st, full=True):
                 return "event"
             if _sig(SOAK) != st.get("last_soak"):
                 return "event"
+            if _camp_health_sig() != st.get("last_camp"):
+                return "event"
             if (_actions_rowid() != st.get("regen_rowid")
                     and time.time() - st.get("last_regen", 0) >= MIN_GAP):
                 return "event"
@@ -222,6 +241,7 @@ def _interruptible_sleep(delay, st, full=True):
 def main():
     st = {"idle_streak": 0, "last_regen": 0.0, "regen_rowid": _actions_rowid(),
           "last_failed": _failed_units(), "last_soak": _sig(SOAK),
+          "last_camp": _camp_health_sig(),
           "last_window": _scoring_window_active()}
     if "--probe" in sys.argv:
         print(f"probe: failed_units={sorted(st['last_failed'] or [])} "

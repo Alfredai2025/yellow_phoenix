@@ -64,9 +64,12 @@ ORGANS = {  # name -> systemd unit (the EXISTING entrypoints, unchanged)
     "learnings": "yp-learnings.service",
     "selfq": "yp-selfq.service",
     "rival_study": "yp-rival-study.service",
+    "campaign": "yp-research-campaign.service",
 }
 RIVAL_STATE = REPO_ROOT / "data" / "rival_study" / "state.json"
 RIVAL_GAP = int(os.environ.get("YP_STUDY_RIVAL_GAP_S", "120"))
+CAMP_STATE = REPO_ROOT / "data" / "research_campaign" / "state.json"
+CAMP_GAP = int(os.environ.get("YP_STUDY_CAMP_GAP_S", "1200"))
 
 
 def _rival_due():
@@ -89,6 +92,41 @@ def _rival_due():
     except Exception:
         return False
     return False
+
+
+def _campaign_due():
+    """Goal #26 finished + untested allowlisted rival cards remain + campaign budget available."""
+    try:
+        if STOP.exists() or (REPO_ROOT / "MASTER_OFF").exists():
+            return False
+        if not (RIVAL_STATE.exists() and json.loads(RIVAL_STATE.read_text()).get("goal26_completed")):
+            return False
+        if not (REPO_ROOT / "scripts" / "research_campaign.py").exists():
+            return False
+        import fcntl
+        lock_p = REPO_ROOT / "data" / "research_campaign" / ".campaign.lock"
+        if lock_p.exists():
+            fd = os.open(str(lock_p), os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except BlockingIOError:
+                return False  # detached campaign worker is mid-batch
+            finally:
+                os.close(fd)
+        sys.path.insert(0, str(REPO_ROOT))
+        from scripts import research_campaign as rc
+        st = rc.load_state()
+        if rc.breaker_cooling(st):
+            return False
+        if float(st.get("next_batch_after", 0)) > time.time():
+            return False
+        ok, _ = rc.budget_ok(st)
+        if not ok:
+            return False
+        return bool(rc.load_candidates(rc.load_ledger()))
+    except Exception:
+        return False
 
 
 def say(msg):
@@ -222,11 +260,17 @@ def _debts(st, now):
     elif _rival_due() and now - st.get("rival_last_start", 0) >= RIVAL_GAP:
         out.append(("rival_study", "engine_speed"))
 
+    if _svc_active(ORGANS["campaign"]):
+        st["camp_last_start"] = now
+    elif now - st.get("camp_last_start", 0) >= CAMP_GAP and _campaign_due():
+        out.append(("campaign", "rival_pool+budget_ok"))
+
     return out, rowid
 
 
-# debt-clock state keys are short prefixes (exp_/learn_/selfq_/rival_), matching _debts
-_PREFIX = {"experiments": "exp", "learnings": "learn", "selfq": "selfq", "rival_study": "rival"}
+# debt-clock state keys are short prefixes (exp_/learn_/selfq_/rival_/camp_), matching _debts
+_PREFIX = {"experiments": "exp", "learnings": "learn", "selfq": "selfq", "rival_study": "rival",
+           "campaign": "camp"}
 
 
 def one_beat(st):
@@ -236,7 +280,8 @@ def one_beat(st):
     for organ, why in debts:
         unit = ORGANS[organ]
         try:
-            cmd = ["systemctl", "start", unit] if organ != "rival_study" else ["systemctl", "start", "--no-block", unit]
+            cmd = (["systemctl", "start", unit] if organ not in ("rival_study", "campaign")
+                   else ["systemctl", "start", "--no-block", unit])
             r = subprocess.run(cmd,
                                capture_output=True, text=True, timeout=30)
             if r.returncode == 0:

@@ -37,6 +37,15 @@ SEEKING_DOMAINS = [
     "mechanistic_interpretability", "active_inference",
 ]
 
+# 2026-12-14 campaign guard: when an engine_speed goal or research campaign is active,
+# never dilute it with random off-topic seeking goals.
+ENGINE_SEEK_DOMAINS = [
+    "engine_speed", "vector_index_benchmarks", "ann_algorithms",
+    "rust_performance", "quantized_search", "graph_construction",
+]
+MASTER_OFF = BASE_DIR / "MASTER_OFF"
+CAMPAIGN_STATE = DATA / "research_campaign" / "state.json"
+
 
 class CuriosityDriveSensor(Sensor):
     name = "curiosity_drive"
@@ -90,9 +99,25 @@ class CuriosityDriveSensor(Sensor):
         except Exception as e:
             logger.debug(f"curiosity_drive audit write failed: {e}")
 
+    def _engine_focused(self) -> bool:
+        if CAMPAIGN_STATE.exists():
+            return True
+        try:
+            if GOALS.exists():
+                for line in GOALS.read_text().splitlines():
+                    if not line.strip():
+                        continue
+                    g = json.loads(line)
+                    if g.get("domain") in ("engine_speed", "rival_study") and g.get("status") in ("active", "proposed", "pending"):
+                        return True
+        except Exception:
+            pass
+        return False
+
     def _seek(self, urgency: float) -> str:
         import random
-        domain = random.choice(SEEKING_DOMAINS)
+        domains = ENGINE_SEEK_DOMAINS if self._engine_focused() else SEEKING_DOMAINS
+        domain = random.choice(domains)
         goal = {"description": f"Seeking (stagnation drive, urgency {urgency:.2f}): explore {domain} "
                                f"and fetch fresh material for the library",
                 "domain": domain, "severity": "medium", "impact_score": round(urgency, 2),
@@ -106,6 +131,8 @@ class CuriosityDriveSensor(Sensor):
         return domain
 
     def _wake_curriculum(self):
+        if MASTER_OFF.exists():
+            return False
         try:
             subprocess.run(["systemctl", "start", "yp-curriculum.service", "--no-block"],
                            timeout=10)
@@ -116,6 +143,8 @@ class CuriosityDriveSensor(Sensor):
 
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
+        if MASTER_OFF.exists():
+            return findings  # organism paused by user law / benchmark quiet window
         act = self._activity_score()
         self._scores.append(act["points"])
         stagnant = act["points"] < STAGNATION_THRESHOLD

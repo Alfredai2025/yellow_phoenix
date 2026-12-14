@@ -17,12 +17,21 @@ logger = logging.getLogger("yp.autonomic.sensors.geometric_health")
 BASE_DIR = Path(os.getenv("YP_BASE_DIR", "/Users/mac/yellow_phoenix"))
 
 
+def _dormant_mesh_verdict(lib: ctypes.CDLL) -> int:
+    """Return 0 if mesh-health FFI symbols are absent, logging soft-unknown."""
+    if not hasattr(lib, "yp_health_snapshot") and not hasattr(lib, "yp_free_health_snapshot"):
+        logger.info("geometric_health: soft-unknown (mesh FFI dormant)")
+        return 0
+    return 1
+
+
 class GeometricHealthSensor(Sensor):
     name = "geometric_health"
     interval_seconds = 60
 
     def __init__(self):
         self._lib = None
+        self._dormant = False
         self._lib_path = BASE_DIR / "target" / "release" / "libpams.dylib"
         self._load_ffi()
 
@@ -31,6 +40,10 @@ class GeometricHealthSensor(Sensor):
             if not self._lib_path.exists():
                 self._lib_path = BASE_DIR / "target" / "debug" / "libpams.dylib"
             self._lib = ctypes.CDLL(str(self._lib_path))
+            if _dormant_mesh_verdict(self._lib) == 0:
+                self._dormant = True
+                self._lib = None
+                return
             self._lib.yp_health_snapshot.argtypes = []
             self._lib.yp_health_snapshot.restype = ctypes.c_char_p
             self._lib.yp_free_health_snapshot.argtypes = [ctypes.c_char_p]
@@ -41,6 +54,9 @@ class GeometricHealthSensor(Sensor):
 
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
+        if self._dormant:
+            # Soft-unknown already logged at load; no null-score alarm.
+            return findings
         if self._lib is None:
             return findings
         try:

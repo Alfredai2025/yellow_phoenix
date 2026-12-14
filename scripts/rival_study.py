@@ -115,12 +115,45 @@ def save_state(st):
     tmp.replace(STATE_FILE)
 
 
+_GENERIC_TOKENS = {"distance", "query", "search", "index", "vector", "vectors", "quant", "quantized",
+                   "graph", "simd", "with", "from", "using", "based", "aware", "compute", "kernel"}
+
+
+def _sandbox_memory_verdict(card):
+    """Item 4 (2026-12-14): reuse sandbox-tested rival cards as organism memory —
+    exact name match or >=60% distinctive-token overlap with a SANDBOX-KILLED / WIN card."""
+    cards_dir = CARDS_DIR
+    if not cards_dir.is_dir():
+        return None
+    name = str(card.get("name", "")).lower()
+    text = json.dumps({k: card.get(k, "") for k in ("name", "mechanism", "impl_sketch")}).lower()
+    toks = {t for t in re.findall(r"[a-z0-9]{4,}", text) if t not in _GENERIC_TOKENS}
+    for p in cards_dir.glob("*.json"):
+        try:
+            old = json.loads(p.read_text())
+        except Exception:
+            continue
+        v = old.get("verdict")
+        if v not in ("SANDBOX-KILLED", "SANDBOX-WIN"):
+            continue
+        oname = str(old.get("name", "")).lower()
+        if oname and oname == name:
+            return v, f"Already tested in Rust sandbox ({old.get('sandbox_tested_at')}): {old.get('verdict_reason', '')[:140]}"
+        otoks = {t for t in re.findall(r"[a-z0-9]{4,}", oname) if t not in _GENERIC_TOKENS}
+        if otoks and toks and len(otoks & toks) / len(otoks) >= 0.6:
+            return v, f"Matches sandbox-tested lever `{oname}` ({len(otoks & toks)}/{len(otoks)} tokens): {old.get('verdict_reason', '')[:120]}"
+    return None
+
+
 def classify_card(card):
     text = json.dumps({k: card.get(k, "") for k in ("name", "mechanism", "impl_sketch")}).lower()
     for verdict, reason, pats in RULES:
         for pat in pats:
             if re.search(pat, text):
                 return verdict, reason
+    mem = _sandbox_memory_verdict(card)
+    if mem:
+        return mem
     return "NEW-CANDIDATE", "Not in banked or killed lever registry — candidate for Rust sandbox evaluation"
 
 
@@ -171,9 +204,16 @@ def ensure_repo(name, meta):
     return dest
 
 
+BUILD_WORDS = ("build", "construct", "prune", "pack", "layout", "index", "insert")
+QUERY_WORDS = ("search", "scan", "query", "walk", "traverse")
+
+
 def _file_score(path: Path, rel: str):
     name_l = rel.lower()
     if any(f"/{d}/" in f"/{name_l}" for d in SKIP_DIRS):
+        return -1
+    # 2026-12-14 Upgrade 3: skip Python/pybind wrapper files — they are not engine kernels
+    if "/python/" in f"/{name_l}" or "binding" in name_l or "pybind" in name_l:
         return -1
     try:
         if path.stat().st_size > 400_000:
@@ -182,6 +222,33 @@ def _file_score(path: Path, rel: str):
     except Exception:
         return -1
     return sum(head.count(w) + 3 * name_l.count(w) for w in HOT_WORDS)
+
+
+def _paired_excerpt(repo: Path, p: Path, all_scored):
+    """Upgrade 3 (pair-aware chunking): if reading a build/write-side file, attach the
+    matching query/read-side consumer from the same module (and vice versa) so the
+    writer/reader invariants are visible in one prompt."""
+    name_l = p.name.lower()
+    is_build = any(w in name_l for w in BUILD_WORDS)
+    is_query = any(w in name_l for w in QUERY_WORDS)
+    if not (is_build or is_query):
+        return ""
+    want = QUERY_WORDS if is_build else BUILD_WORDS
+    same_dir = [c for _, c, _ in all_scored if c.parent == p.parent and c != p
+                and any(w in c.name.lower() for w in want)]
+    if not same_dir:
+        same_dir = [c for _, c, _ in all_scored if c != p
+                    and any(w in c.name.lower() for w in want)
+                    and c.parent.parent == p.parent.parent]
+    if not same_dir:
+        return ""
+    q = same_dir[0]
+    try:
+        qtxt = q.read_text(encoding="utf-8", errors="ignore")[:9_000]
+    except Exception:
+        return ""
+    role = "QUERY-SIDE READER" if is_build else "BUILD-SIDE WRITER"
+    return f"\n\n=== PAIRED {role} (writer/reader invariant context): {q.relative_to(repo)} ===\n{qtxt}"
 
 
 def _split_lines(text: str, max_chars: int):
@@ -217,11 +284,12 @@ def iter_repo_chunks(name, meta):
             txt = p.read_text(encoding="utf-8", errors="ignore")
         except Exception:
             continue
-        for s, e, chunk in _split_lines(txt, CHUNK_CHARS):
+        paired = _paired_excerpt(repo, p, scored)
+        for s, e, chunk in _split_lines(txt, CHUNK_CHARS - len(paired)):
             cid = hashlib.sha1(f"repo:{name}:{rel}:{s}:{chunk[:200]}".encode()).hexdigest()[:16]
             ref = f"{name}:{rel}:L{s}-L{e}"
             header = f"PUBLIC RIVAL SOURCE | repo={meta['url']} | license={meta['license']} | file={ref}\n\n"
-            yield cid, ref, header + chunk
+            yield cid, ref, header + chunk + paired
 
 
 def iter_pdf_chunks():
@@ -290,7 +358,13 @@ def write_card(rival, card, verdict, reason):
 
 
 def write_report(st):
-    cards = [json.loads(p.read_text()) for p in sorted(CARDS_DIR.glob("*.json"))]
+    cards = []
+    for p in sorted(CARDS_DIR.glob("*.json")):
+        c = json.loads(p.read_text())
+        ref_l = str(c.get("source_ref", "")).lower()
+        if "/python/" in ref_l or "bindings." in ref_l:
+            continue  # Upgrade 3: exclude wrapper-only cards from final report
+        cards.append(c)
     rank_risk = {"low": 0, "medium": 1, "high": 2}
     groups = {"NEW-CANDIDATE": [], "BANKED": [], "KILLED-DO-NOT-RETRY": []}
     for c in cards:
@@ -414,6 +488,11 @@ def main():
     if all_repos_done and budget > 0:
         st["goal26_completed"] = True
         save_state(st)
+        try:
+            from scripts import rival_judge
+            rival_judge.run_judge()
+        except Exception as e:
+            say(f"judge pass error (non-fatal): {e}")
         mark_goal_completed()
         REPORT_COPY.parent.mkdir(parents=True, exist_ok=True)
         REPORT_COPY.write_text(REPORT_FILE.read_text())

@@ -32,7 +32,7 @@ class PreventionSensor(Sensor):
         findings.extend(self._check_event_cap())
         findings.extend(self._check_db_size())
         findings.extend(self._check_restart_storm())
-        return findings
+        return self._one_hop_dampener(findings)
 
     def _check_event_cap(self) -> List[Dict]:
         findings = []
@@ -100,3 +100,57 @@ class PreventionSensor(Sensor):
         except Exception as e:
             logger.debug(f"Restart storm check failed: {e}")
         return findings
+
+    def _one_hop_dampener(self, findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Suppress isolated prevention alarms when directly wired neighbor sensors are
+        healthy and no downstream sensor depends on prevention."""
+        if not findings:
+            return findings
+        try:
+            with _get_conn() as conn:
+                tables = {row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+                link_table = None
+                for candidate in ("sensor_links", "sensor_edges", "sensor_dependencies"):
+                    if candidate in tables:
+                        link_table = candidate
+                        break
+                if link_table is None:
+                    return findings
+                rows = conn.execute(
+                    f"SELECT source, target FROM {link_table} WHERE source = ? OR target = ?",
+                    ("prevention", "prevention"),
+                ).fetchall()
+                neighbors = set()
+                downstream = False
+                for source, target in rows:
+                    if source == "prevention":
+                        downstream = True
+                        neighbors.add(target)
+                    elif target == "prevention":
+                        neighbors.add(source)
+                if not neighbors:
+                    return findings
+                status_table = None
+                for candidate in ("sensor_status", "sensor_health", "sensor_readings"):
+                    if candidate in tables:
+                        status_table = candidate
+                        break
+                if status_table is None:
+                    return findings
+                for neighbor in neighbors:
+                    row = conn.execute(
+                        f"SELECT status FROM {status_table} WHERE sensor_name = ? "
+                        "ORDER BY updated_at DESC LIMIT 1",
+                        (neighbor,),
+                    ).fetchone()
+                    if row is None or row[0] != "healthy":
+                        return findings
+                if downstream:
+                    return findings
+                logger.info("prevention: soft-unknown (isolated, healthy neighborhood)")
+                return []
+        except Exception as e:
+            logger.debug(f"One-hop dampener check failed: {e}")
+            return findings

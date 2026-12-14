@@ -177,14 +177,29 @@ class FailedUnitsSensor(EventDrivenSensor):
         self.poll_sec = poll_sec
         self._failed = None  # None = not yet baselined
 
-    @staticmethod
-    def _parse(out: str) -> set:
+    def _parse(self, out: str) -> set:
+        prefix = self.pattern.rstrip("*")
         units = set()
         for line in out.splitlines():
             parts = line.replace("●", " ").split()
-            if parts and parts[0].startswith("yp-"):
+            if parts and parts[0].startswith(prefix):
                 units.add(parts[0])
         return units
+
+    @staticmethod
+    def _unit_error_tail(unit: str) -> str:
+        try:
+            j = subprocess.run(["journalctl", "-u", unit, "-n", "12", "--no-pager"],
+                               capture_output=True, text=True, timeout=8).stdout
+            for line in reversed(j.splitlines()):
+                low = line.lower()
+                if any(k in low for k in ("error", "exception", "traceback", "raise", "failed")):
+                    if "failed with result" in low or "main process exited" in low:
+                        continue
+                    return line.split("]: ", 1)[-1][:160]
+        except Exception:
+            pass
+        return ""
 
     def _watch(self):
         while self._running:
@@ -198,15 +213,34 @@ class FailedUnitsSensor(EventDrivenSensor):
                     self._failed = cur  # baseline: pre-existing failures are old news
                 else:
                     for unit in sorted(cur - self._failed):
+                        why = self._unit_error_tail(unit)
+                        msg = f"systemd unit {unit} entered failed state" + (f": {why}" if why else "")
                         self._trigger({
-                            "severity": "MEDIUM",
+                            "severity": "HIGH" if unit.startswith("camp-") else "MEDIUM",
                             "category": "service",
                             "type": "unit_failed",
-                            "message": f"systemd unit {unit} entered failed state (event-driven)",
+                            "message": msg,
                             "target": unit,
                             "auto_fixable": False,
                             "via": "failed_units_watch",
                         })
+                        # camp-worker is transient (systemd-run); NotifyActuator only writes
+                        # operator_inbox.txt and unit_failed is not SAFE_AUTO — bridge to the
+                        # phone-push audit bus so a worker crash is never silent.
+                        if unit.startswith("camp-"):
+                            try:
+                                import json as _json, time as _time
+                                from pathlib import Path as _Path
+                                audit = _Path("/root/yellow_phoenix/data/reading_room/audit.log")
+                                audit.parent.mkdir(parents=True, exist_ok=True)
+                                with audit.open("a") as f:
+                                    f.write(_json.dumps({
+                                        "action": "UNIT_FAILED", "reason": msg,
+                                        "source": "failed_units_sensor", "severity": "HIGH",
+                                        "ts": _time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                    }) + "\n")
+                            except Exception:
+                                pass
                     self._failed = cur
             except Exception as e:
                 logger.warning(f"FailedUnitsWatch error: {e}")

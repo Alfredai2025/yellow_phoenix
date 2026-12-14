@@ -1,0 +1,651 @@
+#!/usr/bin/env python3
+"""research_campaign.py — Multi-day rival-mechanism hunting campaign (2026-12-14).
+
+Wires Goal #26's judged rival cards into a persistent 70% exploit / 30% explore loop
+(pattern: cgt_v2 commit 64d0190 bandit_sampler.py) backed by the isolated Rust sandbox:
+  draft -> safety + test-integrity screen -> cargo check (up to 3 LLM fixes)
+  -> cargo test -> 3-pair alternating A/B median (ef=5120, nq=200) -> WIN / NO-GAIN / FAIL.
+
+HARD GUARDRAILS (user law):
+  - NEVER edits /root/yellow_phoenix/src/ or target/release/glove_engine (sandbox tempdir only).
+  - NEVER promotes to live, NEVER uploads/pushes, NEVER executes rival code.
+  - Benchmarks ONLY inside a verified quiet window (MASTER_OFF + all organism units inactive
+    + load1 <= 2.0), batched up to --batch-size candidates per pause; ALWAYS wakes organism after.
+  - Hard campaign token cap (default 2.5M), hard estimated-USD cap (default $3.00), and
+    respects llm_consult's 1M daily / 10M monthly ceilings.
+"""
+import argparse
+import fcntl
+import json
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(os.environ.get("YP_BASE_DIR", "/root/yellow_phoenix"))
+sys.path.insert(0, str(ROOT))
+
+from yp_autonomic import llm_consult as lc  # noqa: E402
+from yp_autonomic.evolution.rust_testbed import (  # noqa: E402
+    ALLOWED_FILES, QUIET_LOCK_FILE, RustSandboxTestbed,
+)
+from scripts import rust_sandbox as rs  # noqa: E402
+
+CAMP_DIR = ROOT / "data" / "research_campaign"
+CARDS_DIR = ROOT / "data" / "rival_study" / "cards"
+SHORTLIST_MD = ROOT / "data" / "rival_study" / "JUDGED_SHORTLIST.md"
+LEDGER = CAMP_DIR / "ledger.jsonl"
+STATE_PATH = CAMP_DIR / "state.json"
+BANDIT_PATH = CAMP_DIR / "bandit_state.json"
+REPORT_MD = CAMP_DIR / "CAMPAIGN_REPORT.md"
+CAMP_LOCK = CAMP_DIR / ".campaign.lock"
+QUIET_FLOCK = CAMP_DIR / ".quiet_window.lock"
+
+EPSILON = 0.30                 # 30% explore / 70% exploit (cgt_v2 bandit_sampler.py)
+MUTATION_RATE = 0.50
+CAMPAIGN_TOKEN_CAP = int(os.environ.get("YP_CAMPAIGN_TOKEN_CAP", "2500000"))
+CAMPAIGN_MAX_USD = float(os.environ.get("YP_CAMPAIGN_MAX_USD", "3.00"))
+CAMP_COOLDOWN_S = int(os.environ.get("YP_CAMP_COOLDOWN_S", "300"))  # organism-awake rest between batches
+MAX_FIXES = 3
+
+# Locally banked levers verified in Yellow already (even if extracted as NEW-CANDIDATE from rivals)
+LOCALLY_BANKED_NAMES = {
+    "auto_tuned_prefetch_distance",  # Marc 2026-12-14: already banked locally
+    "prefetch_offset_pipeline",
+    "prefetch_offset_pipelining",
+}
+
+# Conservative SiliconFlow list-price estimates ($ / 1M tokens) — console bill is ground truth.
+PRICE_PER_M = {
+    "DeepSeek-V4.1-Flash": (0.15, 0.60),
+    "DeepSeek-V4-Pro": (0.80, 2.00),
+}
+DEFAULT_PRICE = (0.80, 2.00)
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def load_ledger() -> list:
+    if not LEDGER.exists():
+        return []
+    out = []
+    for line in LEDGER.read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except Exception:
+            continue
+    return out
+
+
+def load_state() -> dict:
+    if STATE_PATH.exists():
+        try:
+            return json.loads(STATE_PATH.read_text())
+        except Exception:
+            pass
+    return {
+        "started_at": _now(), "rounds": 0, "wins": 0, "no_gains": 0, "fails": 0,
+        "tested_cards": [], "status": "initialized",
+    }
+
+
+def save_state(state: dict):
+    CAMP_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1))
+    tmp.replace(STATE_PATH)
+
+
+def campaign_usage(since_ts: str) -> dict:
+    """Exact tokens from llm_consult's log since campaign start + conservative USD estimate."""
+    tokens = prompt_t = comp_t = 0
+    usd = 0.0
+    if lc.TOKEN_LOG.exists():
+        for line in lc.TOKEN_LOG.read_text().splitlines():
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            if r.get("ts", "") < since_ts:
+                continue
+            pt, ct = int(r.get("prompt_tokens", 0)), int(r.get("completion_tokens", 0))
+            tin, tout = PRICE_PER_M.get(r.get("model", ""), DEFAULT_PRICE)
+            tokens += int(r.get("total_tokens", 0))
+            prompt_t += pt
+            comp_t += ct
+            usd += (pt * tin + ct * tout) / 1_000_000.0
+    return {"tokens": tokens, "prompt_tokens": prompt_t, "completion_tokens": comp_t,
+            "est_usd": round(usd, 4), "token_cap": CAMPAIGN_TOKEN_CAP,
+            "usd_cap": CAMPAIGN_MAX_USD, "day_tokens_all_organisms": lc._day_tokens(),
+            "daily_cap": lc.DAILY_TOKEN_CAP}
+
+
+def budget_ok(state: dict) -> tuple:
+    u = campaign_usage(state["started_at"])
+    if u["tokens"] >= CAMPAIGN_TOKEN_CAP:
+        return False, f"campaign token cap reached ({u['tokens']}/{CAMPAIGN_TOKEN_CAP})"
+    if u["est_usd"] >= CAMPAIGN_MAX_USD:
+        return False, f"campaign est-USD cap reached (${u['est_usd']:.3f}/${CAMPAIGN_MAX_USD:.2f})"
+    if u["day_tokens_all_organisms"] >= lc.DAILY_TOKEN_CAP:
+        return False, f"organism daily token cap reached ({u['day_tokens_all_organisms']}/{lc.DAILY_TOKEN_CAP})"
+    return True, u
+
+
+def parse_shortlist_priorities() -> dict:
+    """Map mechanism name -> (priority, verdict) from JUDGED_SHORTLIST.md."""
+    prio = {}
+    if not SHORTLIST_MD.exists():
+        return prio
+    in_all = False
+    for line in SHORTLIST_MD.read_text().splitlines():
+        if line.startswith("## All Judge verdicts"):
+            in_all = True
+            continue
+        m = re.match(r"\|\s*(\d+)\s*\|\s*\*\*(.+?)\*\*", line)
+        if m and not in_all:
+            prio[m.group(2)] = (int(m.group(1)), "TOP5")
+        m2 = re.match(r"\|\s*([a-z0-9_]+)\s*\|\s*`(WORTH_TESTING|TOP5)`", line)
+        if m2 and in_all:
+            prio.setdefault(m2.group(1), (50, m2.group(2)))
+    return prio
+
+
+def load_candidates(ledger: list) -> list:
+    tested_names = {r.get("card_name") for r in ledger}
+    prio = parse_shortlist_priorities()
+    cards = []
+    for p in sorted(CARDS_DIR.glob("*.json")):
+        try:
+            c = json.loads(p.read_text())
+        except Exception:
+            continue
+        name = c.get("name", p.stem)
+        if c.get("verdict") != "NEW-CANDIDATE":
+            continue  # skips all BANKED and KILLED-DO-NOT-RETRY
+        if name in LOCALLY_BANKED_NAMES or name in tested_names:
+            continue
+        if c.get("target_rust_file") not in ALLOWED_FILES:
+            continue  # e.g. src/bin/pq_vamana.rs deferred until allowlisted
+        c["_path"] = str(p)
+        c["_priority"] = prio.get(name, (999, "POOL"))[0]
+        cards.append(c)
+    cards.sort(key=lambda c: (c["_priority"], c["name"]))
+    return cards
+
+
+def load_bandit() -> dict:
+    if BANDIT_PATH.exists():
+        try:
+            return json.loads(BANDIT_PATH.read_text())
+        except Exception:
+            pass
+    return {"arms": {}}
+
+
+def save_bandit(bandit: dict):
+    CAMP_DIR.mkdir(parents=True, exist_ok=True)
+    BANDIT_PATH.write_text(json.dumps(bandit, indent=1))
+
+
+def reward_of(rec: dict) -> float:
+    """Bandit reward: speedup above 1.0 (plus RAM-ratio bonus) on a WIN; small credit for near-ties."""
+    sp = float(rec.get("speedup") or 0.0)
+    if rec.get("campaign_verdict") == "WIN":
+        ram_bonus = max(0.0, 1.0 - float(rec.get("ram_ratio") or 1.0))
+        return round(max(0.0, sp - 1.0) + 0.2 * ram_bonus, 5)
+    if sp >= 0.98:
+        return 0.005  # near-tie keeps arm barely warm, never beats a real win
+    return 0.0
+
+
+def select_batch(candidates: list, ledger: list, bandit: dict, k: int, rng: random.Random) -> list:
+    """70% exploit (Judge TOP5 first, then best-reward near-miss mutations) / 30% explore (random pool)."""
+    if not candidates:
+        return []
+    by_name = {c["name"]: c for c in candidates}
+    arms = bandit.get("arms", {})
+    # Near-miss arms (NO-GAIN with speedup >= 0.98) are mutation candidates
+    near_miss = {r["card_name"]: r for r in ledger
+                 if r.get("card_name") in by_name and float(r.get("speedup") or 0) >= 0.98
+                 and r.get("campaign_verdict") != "WIN"}
+    chosen, used = [], set()
+    n_slots = min(k, len(candidates))
+    # Deterministic per-batch mix (2026-12-14): for k>=2, exactly round(k*EPSILON) explore slots
+    # and the rest exploit — prevents a lucky streak of explore rolls starving Judge TOP5 cards.
+    if n_slots >= 2:
+        n_explore = max(1, round(n_slots * EPSILON))
+        slots = [False] * (n_slots - n_explore) + [True] * n_explore  # exploit first, explore last
+    else:
+        slots = [rng.random() < EPSILON]
+    for explore in slots:
+        pick = None
+        if not explore:
+            top_untested = [c for c in candidates if c["name"] not in used and c["_priority"] < 50]
+            if top_untested:
+                pick = top_untested[0]
+            elif near_miss and rng.random() < MUTATION_RATE:
+                base = max(near_miss.values(), key=lambda r: float(r.get("speedup") or 0))
+                cand = dict(by_name[base["card_name"]])
+                cand["_mutation_of"] = base["card_name"]
+                cand["_parent_hint"] = (
+                    f"Previous attempt got speedup={base.get('speedup')} (QPS {base.get('qps_base')} -> "
+                    f"{base.get('qps_new')}, recall {base.get('recall_base')} -> {base.get('recall_new')}). "
+                    f"Mutate ONE parameter/structure choice to push past 1.03x while preserving recall."
+                )
+                pick = cand
+            else:
+                pulled = [a for a in arms.values() if a.get("pulls", 0) > 0 and a["name"] not in used]
+                if pulled:
+                    best = max(pulled, key=lambda a: a["reward"] / (a["pulls"] + 1))
+                    if best["name"] in by_name:
+                        pick = by_name[best["name"]]
+        if pick is None:
+            pool = [c for c in candidates if c["name"] not in used]
+            if not pool:
+                break
+            pick = rng.choice(pool)
+        used.add(pick["name"])
+        chosen.append(pick)
+    return chosen
+
+
+def map_verdict(res: dict) -> str:
+    if res.get("status") == "completed" and res.get("verdict") == "PASS":
+        return "WIN"
+    if res.get("verdict") in ("NO-GAIN", "TIMING-VOID"):
+        return "NO-GAIN"
+    return "FAIL"
+
+
+def append_ledger(rec: dict):
+    CAMP_DIR.mkdir(parents=True, exist_ok=True)
+    with LEDGER.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+def write_campaign_report(state: dict, usage: dict):
+    ledger = load_ledger()
+    lines = [
+        "# Multi-Day Rust Research Campaign",
+        f"- **Status:** `{state.get('status')}` · Started `{state.get('started_at')}` · Updated `{_now()}`",
+        f"- **Rounds:** {state.get('rounds', 0)} · **WINS:** {state.get('wins', 0)} · "
+        f"**NO-GAIN:** {state.get('no_gains', 0)} · **FAIL:** {state.get('fails', 0)}",
+        f"- **Tokens:** {usage['tokens']:,} / {usage['token_cap']:,} · "
+        f"**Est. cost:** ${usage['est_usd']:.3f} / ${usage['usd_cap']:.2f} "
+        f"(conservative list-price estimate; SiliconFlow console is ground truth)",
+        f"- **Organism daily usage (all organs):** {usage['day_tokens_all_organisms']:,} / {usage['daily_cap']:,}",
+        "",
+        "MEASURED basis: Xeon Silver 4216 VM, GloVe-200 calibration (200q, ef=5120, k=100, 1 thread, 3 alternating pairs, median QPS).",
+        "PROMOTION: NONE — live `src/` and `target/release/glove_engine` are never modified.",
+        "",
+        "| Time | Card | Rival | Verdict | QPS base→new | Speedup | Recall base→new | RSS MB | FNV same | Fixes |",
+        "|---|---|---|---|---|---|---|---|---:|---:|",
+    ]
+    for r in ledger[-40:]:
+        lines.append(
+            f"| {r.get('ts', '')} | `{r.get('card_name')}` | {r.get('rival')} | **{r.get('campaign_verdict')}** "
+            f"({r.get('verdict', r.get('stage', ''))}) | {r.get('qps_base', '-')}→{r.get('qps_new', '-')} "
+            f"| {r.get('speedup', '-')}× | {r.get('recall_base', '-')}→{r.get('recall_new', '-')} "
+            f"| {r.get('rss_base_mb', '-')}→{r.get('rss_new_mb', '-')} | {r.get('fnv_same', '-')} "
+            f"| {r.get('compile_attempts', 0)} |"
+        )
+    REPORT_MD.write_text("\n".join(lines) + "\n")
+
+
+_PAUSED_BY_US = False
+
+
+CORE_CONTINUOUS_UNITS = (
+    "yp-autopoiesis", "yp-brain", "yp-command", "yp-corpusfp",
+    "yp-growth-loop", "yp-diagnosis-loop", "yp-study-loop",
+)
+
+
+def _wait_switch_idle(max_wait_s: float = 20.0):
+    """Wait for an in-flight master_switch.sh to finish; if a stale `on` loop stays blocked >20s
+    behind a slow Type=oneshot (e.g. yp-autofeed's 30-min harvest), terminate ONLY that stale bash
+    loop (never services) so it cannot race `off`/`on` (AGENTS.md operator lesson #2)."""
+    def _pids():
+        r = subprocess.run(["pgrep", "-f", "scripts/master_switch.sh"], capture_output=True, text=True)
+        return [int(x) for x in (r.stdout or "").split() if x.strip().isdigit() and int(x) != os.getpid()]
+    deadline = time.monotonic() + max_wait_s
+    while time.monotonic() < deadline:
+        if not _pids():
+            return
+        time.sleep(1.0)
+    for pid in _pids():
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmd = f.read().replace(b"\x00", b" ").decode(errors="replace")
+            if "master_switch.sh on" in cmd:
+                print(f"[SWITCH] Terminating stale blocked master_switch.sh on pid={pid}: {cmd.strip()}", flush=True)
+                os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+    time.sleep(1.0)
+
+
+def _wake_organism():
+    """Run the official master switch AND start core continuous units without waiting behind
+    slow Type=oneshot units (yp-autofeed harvests up to 30 min; master_switch.sh loops serially)."""
+    global _PAUSED_BY_US
+    _PAUSED_BY_US = False
+    _wait_switch_idle()
+    marker = ROOT / "MASTER_OFF"
+    if marker.exists():
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+    subprocess.Popen(["setsid", "nohup", "bash", str(ROOT / "scripts/master_switch.sh"), "on"],
+                     stdout=open("/tmp/camp_ms_on.log", "w"), stderr=subprocess.STDOUT)
+    for _ in range(30):
+        if not marker.exists():
+            break
+        time.sleep(0.5)
+    try:
+        subprocess.run(["systemctl", "start", "--no-block", *CORE_CONTINUOUS_UNITS], timeout=15)
+    except Exception as e:
+        print("[WAKE-WARN] core --no-block start:", e)
+
+
+def notify(title: str, body: str):
+    try:
+        subprocess.run(["/root/yp_notify.sh", title, body], capture_output=True, timeout=45)
+    except Exception:
+        pass
+
+
+def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
+    """Draft patches (organism awake), then benchmark them together inside ONE quiet window."""
+    drafted = []
+    for card in batch:
+        ok, why = budget_ok(state)
+        if not ok:
+            print("BUDGET STOP:", why)
+            state["status"] = f"budget_stopped: {why}"
+            break
+        t0 = lc._day_tokens()
+        safe = re.sub(r"[^a-z0-9]+", "_", card["name"].lower())[:50]
+        cache_p = CAMP_DIR / "drafts" / f"{safe}.json"
+        files, why = None, ""
+        if cache_p.exists() and not card.get("_parent_hint"):
+            try:
+                cached = json.loads(cache_p.read_text())
+                cf = cached.get("files") or {}
+                if cf and all(k in ALLOWED_FILES for k in cf):
+                    files, why = cf, "cached"
+                    print(f"[DRAFT-CACHE-HIT] {card['name']} (0 tokens)")
+            except Exception:
+                pass
+        try:
+            if files is None:
+                if card.get("_parent_hint"):
+                    card = dict(card)
+                    card["impl_sketch"] = card["_parent_hint"] + " Original sketch: " + str(card.get("impl_sketch", ""))
+                files, why = rs.draft_patch(card)
+                if files is not None:
+                    cache_p.parent.mkdir(parents=True, exist_ok=True)
+                    cache_p.write_text(json.dumps({"card_name": card["name"], "files": files, "drafted_at": _now()}))
+        except SystemExit as e:
+            state["status"] = f"budget_stopped: {e}"
+            break
+        except Exception as e:
+            files, why = None, f"draft error: {e}"
+        spent = lc._day_tokens() - t0
+        if files is None:
+            rec = {"ts": _now(), "card_name": card["name"], "rival": card.get("rival"),
+                   "target": card.get("target_rust_file"), "status": "skipped", "stage": "draft",
+                   "campaign_verdict": "FAIL", "error": why[:300], "llm_tokens": spent}
+            append_ledger(rec)
+            state["fails"] += 1
+            state["tested_cards"].append(card["name"])
+            print(f"[DRAFT-SKIP] {card['name']}: {why[:140]}")
+        else:
+            drafted.append((card, files, None))
+            print(f"[DRAFTED] {card['name']} ({spent} tokens)")
+
+    to_bench = [(c, f) for c, f, r in drafted if f is not None]
+    if not to_bench or args.dry_run:
+        return [r for _, _, r in drafted if r]
+
+    QUIET_FLOCK.parent.mkdir(parents=True, exist_ok=True)
+    qfd = os.open(str(QUIET_FLOCK), os.O_CREAT | os.O_RDWR, 0o644)
+    results = []
+    global _PAUSED_BY_US
+    try:
+        fcntl.flock(qfd, fcntl.LOCK_EX)
+        if not rs.SANDBOX_TARGET.exists():
+            rs.SANDBOX_TARGET.mkdir(parents=True, exist_ok=True)
+        if not (ROOT / "MASTER_OFF").exists():
+            print("[QUIET] Pausing organism via master_switch.sh off ...", flush=True)
+            _wait_switch_idle()
+            _PAUSED_BY_US = True
+            subprocess.Popen(["setsid", "nohup", "bash", str(ROOT / "scripts/master_switch.sh"), "off"],
+                             stdout=open("/tmp/camp_ms_off.log", "w"), stderr=subprocess.STDOUT)
+        tb = RustSandboxTestbed()
+        qw = tb.wait_for_quiet_window(max_wait_s=300)
+        if not qw.get("ok"):
+            print("[QUIET-REFUSED]", qw.get("error"))
+            state["status"] = f"quiet_refused: {qw.get('error')}"
+            return results
+        print(f"[QUIET] Window ready (load1={qw['load1']}) — testing {len(to_bench)} candidate(s)")
+
+        for card, files in to_bench:
+          try:
+            vid = f"{re.sub(r'[^a-z0-9]+', '_', card['name'].lower())[:36]}_{int(time.time())}"
+            rel = next(iter(files))
+            try:
+                checked, cwhy, attempts = rs.compile_with_retries(rel, files, card, max_fixes=MAX_FIXES)
+                if checked is None:
+                    res = {"status": "failed", "stage": "compile_retries", "error": cwhy,
+                           "compile_attempts": attempts}
+                else:
+                    res = tb.run_variant(vid, checked, ef=args.ef, nq=args.nq, quiet_wait_s=120)
+                    res["compile_attempts"] = attempts
+                    # Noise guard (2026-12-14): shared-VM jitter hit ±25% between passes on the SAME
+                    # frozen binary (an unmodified baseline once scored 1.08x). A single 3-pair PASS
+                    # must be confirmed by a second 3-pair A/B before it counts as a WIN / phone push.
+                    if res.get("verdict") == "PASS":
+                        print(f"[CONFIRM] {card['name']} passed round 1 ({res.get('speedup')}×) — running confirmation 3-pair A/B ...", flush=True)
+                        conf = tb.run_variant(vid + "_confirm", checked, ef=args.ef, nq=args.nq, quiet_wait_s=120)
+                        res["confirm_speedup"] = conf.get("speedup")
+                        res["confirm_verdict"] = conf.get("verdict")
+                        if conf.get("verdict") != "PASS":
+                            res["verdict"] = "NO-GAIN"
+                            res["stage"] = "unconfirmed_win"
+                    rs.write_report(vid, card, res)
+            except Exception as e:
+                res = {"status": "failed", "stage": "exception", "error": repr(e)}
+            cv = map_verdict(res)
+            b_rss, n_rss = res.get("rss_base_mb"), res.get("rss_new_mb")
+            rec = {
+                "ts": _now(), "variant_id": vid, "card_name": card["name"],
+                "rival": card.get("rival"), "source_ref": card.get("source_ref"),
+                "target": rel, "campaign_verdict": cv, "status": res.get("status"),
+                "verdict": res.get("verdict"), "stage": res.get("stage"),
+                "speedup": res.get("speedup"), "qps_base": res.get("qps_base"), "qps_new": res.get("qps_new"),
+                "qps_base_runs": res.get("qps_base_runs"), "qps_new_runs": res.get("qps_new_runs"),
+                "recall_base": res.get("recall_base"), "recall_new": res.get("recall_new"),
+                "rss_base_mb": b_rss, "rss_new_mb": n_rss,
+                "ram_ratio": round(n_rss / b_rss, 4) if b_rss and n_rss else None,
+                "fnv_base": res.get("fnv_base"), "fnv_new": res.get("fnv_new"),
+                "fnv_same": (res.get("fnv_base") == res.get("fnv_new")) if res.get("fnv_base") else None,
+                "compile_attempts": res.get("compile_attempts", 0),
+                "confirm_speedup": res.get("confirm_speedup"), "confirm_verdict": res.get("confirm_verdict"),
+                "patch_path": res.get("patch_path"), "error": res.get("error"),
+                "basis": "MEASURED (Xeon Silver 4216 VM / GloVe-200 / 1M graph / ef=5120 / k=100 / 3-pair median)",
+            }
+            append_ledger(rec)
+            results.append(rec)
+            safe = re.sub(r"[^a-z0-9]+", "_", card["name"].lower())[:50]
+            cache_p = CAMP_DIR / "drafts" / f"{safe}.json"
+            if cache_p.exists():
+                cache_p.unlink()
+            arm = bandit.setdefault("arms", {}).setdefault(
+                card["name"], {"name": card["name"], "reward": 0.0, "pulls": 0, "status": "active"})
+            arm["pulls"] += 1
+            arm["reward"] = reward_of(rec)
+            arm["last_tested"] = rec["ts"]
+            if arm["reward"] == 0.0 and float(rec.get("speedup") or 0.0) < 0.95:
+                arm["status"] = "retired"
+            save_bandit(bandit)
+            state["tested_cards"].append(card["name"])
+            if cv == "WIN":
+                state["wins"] += 1
+                notify(f"🏆 Research campaign WIN: {card['name']} ({card.get('rival')})",
+                       f"QPS {rec['qps_base']} → {rec['qps_new']} ({rec['speedup']}×) · "
+                       f"Recall {rec['recall_base']} → {rec['recall_new']} · RSS {b_rss}→{n_rss} MB · "
+                       f"Sandbox patch only (NOT promoted): {rec.get('patch_path')}")
+            elif cv == "NO-GAIN":
+                state["no_gains"] += 1
+            else:
+                state["fails"] += 1
+            print(f"[{cv}] {card['name']}: {res.get('verdict', res.get('stage'))} "
+                  f"speedup={rec['speedup']} recall={rec['recall_base']}→{rec['recall_new']}", flush=True)
+          except Exception as card_err:
+            print(f"[CARD-ERROR] {card.get('name')}: {card_err!r} — continuing batch", flush=True)
+            state["fails"] += 1
+    finally:
+        if _PAUSED_BY_US:
+            print("[WAKE] Restoring organism via master_switch.sh on + core --no-block ...", flush=True)
+            _wake_organism()
+        try:
+            fcntl.flock(qfd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(qfd)
+    return results
+
+
+def _launch_detached(batch_size: int):
+    """Systemd entrypoint: spawn the worker OUTSIDE any yp-*.service cgroup so that when the
+    worker calls `master_switch.sh off` (which stops ALL yp-*.service units), it does NOT
+    SIGTERM itself (2026-12-14 self-kill lesson)."""
+    CAMP_DIR.mkdir(parents=True, exist_ok=True)
+    st = load_state()
+    wait_s = float(st.get("next_batch_after", 0)) - time.time()
+    if wait_s > 0:
+        print(f"Campaign cooling down ({wait_s:.0f}s left) — organism stays awake.", flush=True)
+        return
+    fd = os.open(str(CAMP_LOCK), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("Campaign worker already running.")
+        os.close(fd)
+        return
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+    # Transient unit outside /etc/systemd/system/yp-*.service AND outside this oneshot's cgroup:
+    # survives both launcher exit and `master_switch.sh off` (2026-12-14 cgroup-kill lesson).
+    cmd = [
+        "systemd-run", "--quiet", "--collect", "--unit", "camp-worker",
+        "--property", "MemoryMax=4G", "--property", "CPUQuota=400%", "--property", "Nice=10",
+        "--working-directory", str(ROOT),
+        sys.executable, "-u", str(ROOT / "scripts" / "research_campaign.py"),
+        "--worker", "--once", "--batch-size", str(batch_size),
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        print(f"systemd-run refused (already running?): {(r.stderr or '').strip()[:200]}", flush=True)
+    else:
+        print("Launched transient camp-worker.service (journalctl -u camp-worker)", flush=True)
+
+
+def _install_signal_wake():
+    def _on_term(signum, _frame):
+        print(f"[SIGNAL] received {signum} — waking organism before exit", flush=True)
+        if _PAUSED_BY_US:
+            _wake_organism()
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, _on_term)
+    signal.signal(signal.SIGINT, _on_term)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--launch", action="store_true", help="spawn detached worker and exit (for systemd)")
+    ap.add_argument("--worker", action="store_true", help="run as detached worker (holds campaign lock)")
+    ap.add_argument("--once", action="store_true", help="run a single batch and exit")
+    ap.add_argument("--rounds", type=int, default=0, help="max batches (0 = until pool/cap exhausted)")
+    ap.add_argument("--batch-size", type=int, default=3)
+    ap.add_argument("--ef", type=int, default=5120)
+    ap.add_argument("--nq", type=int, default=200)
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--seed", type=int, default=None)
+    args = ap.parse_args()
+    if args.launch:
+        _launch_detached(args.batch_size)
+        return
+    _install_signal_wake()
+
+    CAMP_DIR.mkdir(parents=True, exist_ok=True)
+    lock_fd = os.open(str(CAMP_LOCK), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("Another research_campaign is already running.")
+        return
+
+    rng = random.Random(args.seed)
+    state = load_state()
+    bandit = load_bandit()
+    state["status"] = "dry_run" if args.dry_run else "running"
+    rnd = 0
+    try:
+        while True:
+            ok, info = budget_ok(state)
+            if not ok:
+                state["status"] = f"budget_stopped: {info}"
+                print("STOP:", info)
+                notify("Research campaign stopped at budget cap", str(info))
+                break
+            if args.rounds and rnd >= args.rounds:
+                state["status"] = "rounds_complete"
+                break
+            ledger = load_ledger()
+            candidates = load_candidates(ledger)
+            if not candidates:
+                state["status"] = "pool_exhausted"
+                print("Candidate pool exhausted.")
+                notify("Research campaign pool exhausted",
+                       f"Wins={state['wins']} NoGain={state['no_gains']} Fail={state['fails']}")
+                break
+            batch = select_batch(candidates, ledger, bandit, args.batch_size, rng)
+            print(f"=== ROUND {rnd + 1}: {[c['name'] for c in batch]} "
+                  f"(pool={len(candidates)}, tokens={info['tokens']}, est=${info['est_usd']:.3f}) ===")
+            if args.dry_run:
+                for c in batch:
+                    print(f"  DRY-RUN pick: {c['name']} ({c['rival']}) -> {c['target_rust_file']} prio={c['_priority']}")
+                break
+            recs = run_batch(batch, state, bandit, args)
+            rnd += 1
+            state["rounds"] = rnd
+            save_state(state)
+            write_campaign_report(state, campaign_usage(state["started_at"]))
+            if args.once:
+                state["status"] = "idle"
+                break
+            if not recs and state["status"].startswith("quiet_refused"):
+                break
+            time.sleep(15)
+    finally:
+        if not args.dry_run and state.get("rounds", 0) > 0:
+            state["next_batch_after"] = time.time() + CAMP_COOLDOWN_S
+        save_state(state)
+        write_campaign_report(state, campaign_usage(state["started_at"]))
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+        print("FINAL STATUS:", state["status"], "| wins:", state["wins"],
+              "no_gains:", state["no_gains"], "fails:", state["fails"])
+
+
+if __name__ == "__main__":
+    main()

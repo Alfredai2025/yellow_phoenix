@@ -33,6 +33,180 @@ def domain_query(domain: str, description: str) -> str:
     return (words + " " + extra).strip()[:80]
 
 
+def _coerce_weight(value):
+    """Coerce a weight/severity value to float, or return None if impossible."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        mapping = {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1}
+        return float(mapping.get(value.upper(), 0))
+    return None
+
+
+def normalize_goal(entry, index):
+    """Normalize one goal entry to {id,text,weight,confidence,query_count,source_count};
+    skip malformed entries with one warning per bad key."""
+    if not isinstance(entry, dict):
+        print(f"  warning: goal {index} is not an object, skipping", file=sys.stderr)
+        return None
+    bad = []
+    raw_id = entry.get("id", entry.get("domain"))
+    if raw_id is None:
+        bad.append("id")
+    else:
+        id_val = str(raw_id)
+    raw_text = entry.get("text", entry.get("description"))
+    if raw_text is None:
+        bad.append("text")
+    else:
+        text_val = str(raw_text)
+    raw_weight = entry.get("weight", entry.get("severity"))
+    weight_val = _coerce_weight(raw_weight)
+    if weight_val is None:
+        bad.append("weight")
+    if bad:
+        for key in bad:
+            print(f"  warning: goal {index} missing/invalid '{key}', skipping", file=sys.stderr)
+        return None
+    raw_conf = entry.get("confidence", 1.0)
+    try:
+        conf_val = float(raw_conf)
+    except (TypeError, ValueError):
+        conf_val = 1.0
+    raw_qc = entry.get("query_count", 0)
+    try:
+        qc_val = int(raw_qc)
+    except (TypeError, ValueError):
+        qc_val = 0
+    raw_sc = entry.get("source_count", 0)
+    try:
+        sc_val = int(raw_sc)
+    except (TypeError, ValueError):
+        sc_val = 0
+    return {"id": id_val, "text": text_val, "weight": weight_val,
+            "confidence": conf_val, "query_count": qc_val, "source_count": sc_val}
+
+
+def _leverage(goals):
+    """Log the top 3 goals by query_count * (1 - confidence) / (1 + source_count)."""
+    scored = []
+    for g in goals:
+        qc = g.get("query_count", 0)
+        conf = g.get("confidence", 1.0)
+        sc = max(0, g.get("source_count", 0))
+        score = qc * (1.0 - conf) / (1.0 + sc)
+        scored.append((score, g))
+    scored.sort(key=lambda item: -item[0])
+    top = scored[:3]
+    if top:
+        print("leverage: top goals by query_count*(1-confidence)/(1+source_count)")
+        for score, g in top:
+            print(f"  {score:.3f}  {g.get('id', '?')}  "
+                  f"qc={g.get('query_count', 0)} conf={g.get('confidence', 1.0):.2f} "
+                  f"src={g.get('source_count', 0)}")
+
+
+def _leverage_rank(goals):
+    """Score and sort goals by query_count * (1 - confidence) / (1 + source_count).
+    Logs the top 3 once and returns the full sorted list of (score, goal) pairs."""
+    scored = []
+    for g in goals:
+        qc = g.get("query_count", 0)
+        conf = g.get("confidence", 1.0)
+        sc = max(0, g.get("source_count", 0))
+        score = qc * (1.0 - conf) / (1.0 + sc)
+        scored.append((score, g))
+    scored.sort(key=lambda item: -item[0])
+    top = scored[:3]
+    if top:
+        print("leverage: top goals by query_count*(1-confidence)/(1+source_count)")
+        for score, g in top:
+            print(f"  {score:.3f}  {g.get('id', '?')}  "
+                  f"qc={g.get('query_count', 0)} conf={g.get('confidence', 1.0):.2f} "
+                  f"src={g.get('source_count', 0)}")
+    return scored
+
+
+def _diversify(goals):
+    """Cap per-topic goal counts to prevent one noisy cluster from dominating.
+    Buckets by goal id (topic/tag), keeps highest-weight entries up to
+    max(1, ceil(n_goals / n_topics)) per bucket, drops the rest.
+    Logs one summary line; returns the diversified list."""
+    if not goals:
+        return []
+    topics = {}
+    for g in goals:
+        topic = g.get("id", "?")
+        topics.setdefault(topic, []).append(g)
+    n_goals = len(goals)
+    n_topics = len(topics)
+    if n_topics == 0:
+        return []
+    cap = max(1, (n_goals + n_topics - 1) // n_topics)  # ceil division
+    kept = []
+    dropped = 0
+    # top_topic: topic with most goals before capping (the dominant one)
+    top_topic = max(topics, key=lambda t: (len(topics[t]), sum(g["weight"] for g in topics[t])))
+    for topic, bucket in topics.items():
+        bucket_sorted = sorted(bucket, key=lambda g: -g["weight"])
+        keep = bucket_sorted[:cap]
+        kept.extend(keep)
+        dropped += len(bucket_sorted) - len(keep)
+    print(f"curriculum_diversify: kept={len(kept)} dropped={dropped} top_topic={top_topic}")
+    return kept
+
+
+def load_goals(path):
+    """Load goals from a JSONL file, a JSON array, or a dict with a 'goals' key.
+    Normalizes entries to {id,text,weight,confidence,query_count,source_count};
+    returns [] on total parse failure."""
+    try:
+        raw = path.read_text()
+    except Exception as e:
+        print(f"warning: cannot read {path}: {e}", file=sys.stderr)
+        return []
+    if not raw.strip():
+        return []
+    entries = None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if data is not None:
+        if isinstance(data, list):
+            entries = data
+        elif isinstance(data, dict):
+            if "goals" in data:
+                entries = data["goals"]
+            else:
+                entries = [data]
+        else:
+            print("warning: top-level JSON is not list/dict", file=sys.stderr)
+            return []
+        if not isinstance(entries, list):
+            if isinstance(entries, dict):
+                entries = [entries]
+            else:
+                print("warning: 'goals' payload is not a list", file=sys.stderr)
+                return []
+    else:
+        entries = []
+        for line_no, line in enumerate(raw.splitlines(), 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entries.append(json.loads(line))
+            except json.JSONDecodeError as e:
+                print(f"warning: line {line_no} invalid JSON: {e}", file=sys.stderr)
+    normalized = []
+    for i, entry in enumerate(entries):
+        norm = normalize_goal(entry, i)
+        if norm is not None:
+            normalized.append(norm)
+    return normalized
+
+
 def main() -> int:
     ok, reason = rm.gate()
     if not ok:
@@ -41,18 +215,18 @@ def main() -> int:
     if not GOALS.exists():
         print("no curiosity goals yet — nothing to study")
         return 0
-    goals = [json.loads(l) for l in GOALS.read_text().splitlines() if l.strip()]
-    def _sev(g):
-        v = g.get("severity", 0)
-        if isinstance(v, (int, float)):
-            return float(v)
-        return {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1}.get(str(v).upper(), 0)
-    goals = sorted(goals, key=lambda g: -_sev(g))[:TOP_N]
+    goals = load_goals(GOALS)
+    if not goals:
+        print("curriculum: soft-unknown (no goals)")
+        return 0
+    _leverage_rank(goals)
+    goals = _diversify(goals)
+    goals = sorted(goals, key=lambda g: -g["weight"])[:TOP_N]
     print(f"curriculum: studying top {len(goals)} goals")
 
     shelved_total = 0
     for g in goals:
-        q = domain_query(g.get("domain", ""), g.get("description", ""))
+        q = domain_query(g.get("id", ""), g.get("text", ""))
         try:
             picks = rm.pick_from_search(q, k=PICKS_PER_GOAL)
         except Exception as e:
@@ -85,8 +259,10 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception:
+    except Exception as e:
         import traceback
-        traceback.print_exc(file=sys.stderr)
-        print("SOFT_UNKNOWN: curriculum run failed", file=sys.stderr)
+        tb_lines = traceback.format_exc().strip().splitlines()
+        if tb_lines:
+            print(tb_lines[-1], file=sys.stderr)
+        print(f"curriculum: soft-unknown ({e})", file=sys.stderr)
         sys.exit(0)
