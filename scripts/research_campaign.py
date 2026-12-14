@@ -32,9 +32,10 @@ sys.path.insert(0, str(ROOT))
 
 from yp_autonomic import llm_consult as lc  # noqa: E402
 from yp_autonomic.evolution.rust_testbed import (  # noqa: E402
-    ALLOWED_FILES, QUIET_LOCK_FILE, RustSandboxTestbed,
+    QUIET_LOCK_FILE, RustSandboxTestbed, is_allowed_target,
 )
 from scripts import rust_sandbox as rs  # noqa: E402
+from scripts import scientist_loop as sl  # noqa: E402
 
 CAMP_DIR = ROOT / "data" / "research_campaign"
 CARDS_DIR = ROOT / "data" / "rival_study" / "cards"
@@ -259,8 +260,8 @@ def load_candidates(ledger: list) -> list:
             continue  # skips all BANKED and KILLED-DO-NOT-RETRY
         if name in LOCALLY_BANKED_NAMES or name in tested_names:
             continue
-        if c.get("target_rust_file") not in ALLOWED_FILES:
-            continue  # e.g. src/bin/pq_vamana.rs deferred until allowlisted
+        if not is_allowed_target(str(c.get("target_rust_file") or "")):
+            continue  # whole src/**/*.rs now allowed (query + build lanes)
         c["_path"] = str(p)
         c["_priority"] = prio.get(name, (999, "POOL"))[0]
         cards.append(c)
@@ -393,7 +394,7 @@ _PAUSED_BY_US = False
 CORE_CONTINUOUS_UNITS = (
     "yp-autopoiesis", "yp-brain", "yp-command", "yp-corpusfp",
     "yp-growth-loop", "yp-diagnosis-loop", "yp-study-loop",
-    "yp-feedwatch", "ypnotify",
+    "yp-feedwatch",  # ypnotify is a .timer — re-armed by the enabled-timer loop below
 )
 
 
@@ -421,9 +422,30 @@ def _wait_switch_idle(max_wait_s: float = 20.0):
     time.sleep(1.0)
 
 
+def _fast_pause_organism(state: dict):
+    """Concurrent quiet-window pause (2026-12-14): master_switch.sh off runs 53 SEQUENTIAL blocking
+    `systemctl stop` calls, so fluid loops/corpusfp wait >5 min behind yp-autopoiesis (4-min stop)
+    and yp-autofeed (30-min oneshot). Touch MASTER_OFF first (mechanical ConditionPathExists lock),
+    then issue ONE non-blocking stop transaction so ALL yp-* units stop in PARALLEL."""
+    state["quiet_window_owner"] = "camp-worker"
+    state["quiet_window_started_at"] = time.time()
+    save_state(state)
+    (ROOT / "MASTER_OFF").touch()
+    units = []
+    for pat in ("yp-*.service", "yp-*.timer"):
+        r = subprocess.run(["systemctl", "list-unit-files", pat, "--no-legend"],
+                           capture_output=True, text=True, timeout=10)
+        units.extend(ln.split()[0] for ln in (r.stdout or "").splitlines() if ln.strip())
+    if units:
+        subprocess.run(["systemctl", "stop", "--no-block", *units], timeout=15)
+    for pat in ("corpus_fingerprint", "yp_autonomic.orchestrator", "curiosity_engine"):
+        subprocess.run(["pkill", "-STOP", "-f", pat], capture_output=True, timeout=5)
+
+
 def _wake_organism():
-    """Run the official master switch AND start core continuous units without waiting behind
-    slow Type=oneshot units (yp-autofeed harvests up to 30 min; master_switch.sh loops serially)."""
+    """Restore organism: clear MASTER_OFF, SIGCONT stragglers, run official master switch, and
+    start core services + all enabled timers ONCE no yp-* unit is still 'deactivating' (starting
+    a unit mid-deactivation is silently skipped by systemd — 2026-12-14 lesson)."""
     global _PAUSED_BY_US
     _PAUSED_BY_US = False
     _wait_switch_idle()
@@ -433,13 +455,23 @@ def _wake_organism():
             marker.unlink()
         except OSError:
             pass
+    for pat in ("corpus_fingerprint", "yp_autonomic.orchestrator", "curiosity_engine"):
+        subprocess.run(["pkill", "-CONT", "-f", pat], capture_output=True, timeout=5)
     subprocess.Popen(["setsid", "nohup", "bash", str(ROOT / "scripts/master_switch.sh"), "on"],
                      stdout=open("/tmp/camp_ms_on.log", "w"), stderr=subprocess.STDOUT)
     for _ in range(30):
         if not marker.exists():
             break
         time.sleep(0.5)
+    # Wait out any in-flight deactivations before starting (max 250s for yp-autopoiesis TimeoutStopSec=4min)
+    for _ in range(50):
+        d = subprocess.run(["systemctl", "list-units", "yp-*", "--state=deactivating", "--no-legend"],
+                           capture_output=True, text=True, timeout=8)
+        if not (d.stdout or "").strip():
+            break
+        time.sleep(5)
     try:
+        subprocess.run(["systemctl", "reset-failed", *CORE_CONTINUOUS_UNITS], timeout=10)
         subprocess.run(["systemctl", "start", "--no-block", *CORE_CONTINUOUS_UNITS], timeout=15)
         # 2026-12-14 catch: master_switch.sh off stops yp-*.timer units, but `on` only starts
         # .service units — leaving ALL 20 scheduled backstop timers dead! Re-arm enabled timers.
@@ -479,14 +511,14 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
         t0 = lc._day_tokens()
         safe = re.sub(r"[^a-z0-9]+", "_", card["name"].lower())[:50]
         cache_p = CAMP_DIR / "drafts" / f"{safe}.json"
-        files, why = None, ""
+        files, why, plan = None, "", None
         if cache_p.exists() and not card.get("_parent_hint"):
             try:
                 cached = json.loads(cache_p.read_text())
                 cf = cached.get("files") or {}
-                if cf and all(k in ALLOWED_FILES for k in cf):
-                    files, why = cf, "cached"
-                    print(f"[DRAFT-CACHE-HIT] {card['name']} (0 tokens)")
+                if cf and all(is_allowed_target(k) for k in cf):
+                    files, why, plan = cf, "cached", cached.get("plan")
+                    print(f"[DRAFT-CACHE-HIT] {card['name']} (0 tokens)", flush=True)
             except Exception:
                 pass
         try:
@@ -494,10 +526,12 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 if card.get("_parent_hint"):
                     card = dict(card)
                     card["impl_sketch"] = card["_parent_hint"] + " Original sketch: " + str(card.get("impl_sketch", ""))
-                files, why = rs.draft_patch(card)
+                plan = sl.design_experiment(card)
+                print(f"[PLAN] {card['name']}: lane={plan['lane']} targets={plan['target_files']} ef={plan['primary_ef']} — {plan['hypothesis'][:110]}", flush=True)
+                files, why = rs.draft_patch(card, plan)
                 if files is not None:
                     cache_p.parent.mkdir(parents=True, exist_ok=True)
-                    cache_p.write_text(json.dumps({"card_name": card["name"], "files": files, "drafted_at": _now()}))
+                    cache_p.write_text(json.dumps({"card_name": card["name"], "plan": plan, "files": files, "drafted_at": _now()}))
         except SystemExit as e:
             state["status"] = f"budget_stopped: {e}"
             break
@@ -518,13 +552,16 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
             else:
                 state["consecutive_infra_errors"] = 0
                 writeback_card(card, rec)
+                sl.append_lab_notebook(card, plan or {"lane": "draft", "target_files": [card.get("target_rust_file")],
+                                                      "hypothesis": "", "custom_test": ""},
+                                       rec, {"verdict": "N/A", "reason": why[:250], "followup": "fix diff context or pick another lever"})
             save_state(state)
             print(f"[DRAFT-SKIP] {card['name']}: {why[:140]}", flush=True)
         else:
-            drafted.append((card, files, None))
+            drafted.append((card, files, plan))
             print(f"[DRAFTED] {card['name']} ({spent} tokens)", flush=True)
 
-    to_bench = [(c, f) for c, f, r in drafted if f is not None]
+    to_bench = [(c, f, p) for c, f, p in drafted if f is not None]
     if not to_bench or args.dry_run:
         return [r for _, _, r in drafted if r]
 
@@ -537,14 +574,10 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
         if not rs.SANDBOX_TARGET.exists():
             rs.SANDBOX_TARGET.mkdir(parents=True, exist_ok=True)
         if not (ROOT / "MASTER_OFF").exists():
-            print("[QUIET] Pausing organism via master_switch.sh off ...", flush=True)
+            print("[QUIET] Pausing organism via concurrent _fast_pause_organism() ...", flush=True)
             _wait_switch_idle()
-            state["quiet_window_owner"] = "camp-worker"
-            state["quiet_window_started_at"] = time.time()
-            save_state(state)
             _PAUSED_BY_US = True
-            subprocess.Popen(["setsid", "nohup", "bash", str(ROOT / "scripts/master_switch.sh"), "off"],
-                             stdout=open("/tmp/camp_ms_off.log", "w"), stderr=subprocess.STDOUT)
+            _fast_pause_organism(state)
         tb = RustSandboxTestbed()
         qw = tb.wait_for_quiet_window(max_wait_s=300)
         if not qw.get("ok"):
@@ -554,13 +587,17 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
             return results
         print(f"[QUIET] Window ready (load1={qw['load1']}) — testing {len(to_bench)} candidate(s)")
 
-        for card, files in to_bench:
+        for card, files, plan in to_bench:
           try:
+            plan = plan or {"lane": "build" if "src/bin/pq_vamana.rs" in files else "query",
+                            "target_files": list(files), "primary_ef": args.ef,
+                            "hypothesis": card.get("mechanism", ""), "custom_test": "custom invariant #[test]"}
             vid = f"{re.sub(r'[^a-z0-9]+', '_', card['name'].lower())[:36]}_{int(time.time())}"
             rel = next(iter(files))
+            review = {"verdict": "N/A", "reason": "", "followup": ""}
             try:
                 try:
-                    checked, cwhy, attempts = rs.compile_with_retries(rel, files, card, max_fixes=MAX_FIXES)
+                    checked, cwhy, attempts = rs.compile_with_retries(files, card, max_fixes=MAX_FIXES)
                 except SystemExit as cap:
                     state["status"] = f"budget_stopped: {cap}"
                     break
@@ -568,19 +605,33 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                     res = {"status": "failed", "stage": "compile_retries", "error": cwhy,
                            "compile_attempts": attempts}
                 else:
-                    res = tb.run_variant(vid, checked, ef=args.ef, nq=args.nq, quiet_wait_s=120)
+                    if plan["lane"] == "build" or "src/bin/pq_vamana.rs" in checked:
+                        res = tb.run_build_variant(vid, checked, nq=args.nq, quiet_wait_s=120)
+                    else:
+                        res = tb.run_variant(vid, checked, ef=int(plan.get("primary_ef") or args.ef),
+                                             nq=args.nq, quiet_wait_s=120)
                     res["compile_attempts"] = attempts
-                    # Noise guard (2026-12-14): shared-VM jitter hit ±25% between passes on the SAME
-                    # frozen binary (an unmodified baseline once scored 1.08x). A single 3-pair PASS
-                    # must be confirmed by a second 3-pair A/B before it counts as a WIN / phone push.
+                    # Reviewer #2 audits diff + custom test + numbers BEFORE spending confirmation CPU
                     if res.get("verdict") == "PASS":
-                        print(f"[CONFIRM] {card['name']} passed round 1 ({res.get('speedup')}×) — running confirmation 3-pair A/B ...", flush=True)
-                        conf = tb.run_variant(vid + "_confirm", checked, ef=args.ef, nq=args.nq, quiet_wait_s=120)
-                        res["confirm_speedup"] = conf.get("speedup")
-                        res["confirm_verdict"] = conf.get("verdict")
-                        if conf.get("verdict") != "PASS":
+                        patch_txt = Path(res["patch_path"]).read_text() if res.get("patch_path") else ""
+                        review = sl.review_experiment(card, plan, patch_txt, res)
+                        res["review"] = review
+                        print(f"[REVIEWER-2] {card['name']}: {review['verdict']} — {review['reason'][:120]}", flush=True)
+                        if review["verdict"] != "ACCEPT":
                             res["verdict"] = "NO-GAIN"
-                            res["stage"] = "unconfirmed_win"
+                            res["stage"] = "reviewer_rejected"
+                        else:
+                            print(f"[CONFIRM] {card['name']} accepted by Reviewer #2 — running confirmation A/B ...", flush=True)
+                            if res.get("lane") == "build":
+                                conf = tb.run_build_variant(vid + "_confirm", checked, nq=args.nq, quiet_wait_s=120)
+                            else:
+                                conf = tb.run_variant(vid + "_confirm", checked, ef=res.get("win_ef") or res["ef"],
+                                                      nq=args.nq, quiet_wait_s=120, run_ladder=False)
+                            res["confirm_speedup"] = conf.get("speedup")
+                            res["confirm_verdict"] = conf.get("verdict")
+                            if conf.get("verdict") != "PASS":
+                                res["verdict"] = "NO-GAIN"
+                                res["stage"] = "unconfirmed_win"
                     rs.write_report(vid, card, res)
             except Exception as e:
                 res = {"status": "failed", "stage": "exception", "error": repr(e)}
@@ -589,21 +640,28 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
             rec = {
                 "ts": _now(), "variant_id": vid, "card_name": card["name"],
                 "rival": card.get("rival"), "source_ref": card.get("source_ref"),
-                "target": rel, "campaign_verdict": cv, "status": res.get("status"),
+                "target": list(files), "lane": res.get("lane", plan.get("lane", "query")),
+                "campaign_verdict": cv, "status": res.get("status"),
                 "verdict": res.get("verdict"), "stage": res.get("stage"),
+                "win_ef": res.get("win_ef"), "ladder": res.get("ladder"),
+                "ladder_recall_drop": res.get("ladder_recall_drop"),
+                "build_base_s": res.get("build_base_s"), "build_new_s": res.get("build_new_s"),
+                "build_speedup": res.get("build_speedup"),
                 "speedup": res.get("speedup"), "qps_base": res.get("qps_base"), "qps_new": res.get("qps_new"),
                 "qps_base_runs": res.get("qps_base_runs"), "qps_new_runs": res.get("qps_new_runs"),
                 "recall_base": res.get("recall_base"), "recall_new": res.get("recall_new"),
                 "rss_base_mb": b_rss, "rss_new_mb": n_rss,
                 "ram_ratio": round(n_rss / b_rss, 4) if b_rss and n_rss else None,
                 "fnv_base": res.get("fnv_base"), "fnv_new": res.get("fnv_new"),
-                "fnv_same": (res.get("fnv_base") == res.get("fnv_new")) if res.get("fnv_base") else None,
+                "fnv_same": res.get("fnv_same", (res.get("fnv_base") == res.get("fnv_new")) if res.get("fnv_base") else None),
                 "compile_attempts": res.get("compile_attempts", 0),
                 "confirm_speedup": res.get("confirm_speedup"), "confirm_verdict": res.get("confirm_verdict"),
+                "review": review,
                 "patch_path": res.get("patch_path"), "error": res.get("error"),
-                "basis": "MEASURED (Xeon Silver 4216 VM / GloVe-200 / 1M graph / ef=5120 / k=100 / 3-pair median)",
+                "basis": res.get("basis") or f"MEASURED (Xeon Silver 4216 VM / GloVe-200 / 1M graph / ef={res.get('ef', args.ef)} + ladder / k=100 / 3-pair median)",
             }
             append_ledger(rec)
+            sl.append_lab_notebook(card, plan, rec, review)
             results.append(rec)
             safe = re.sub(r"[^a-z0-9]+", "_", card["name"].lower())[:50]
             cache_p = CAMP_DIR / "drafts" / f"{safe}.json"

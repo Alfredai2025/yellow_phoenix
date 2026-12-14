@@ -39,14 +39,16 @@ MODELS = {
     "mechanism_extract": "deepseek-ai/DeepSeek-V4.1-Flash",
     "mechanism_judge": "deepseek-ai/DeepSeek-V4-Pro",
     "rust_patch": "deepseek-ai/DeepSeek-V4-Pro",
+    "scientist_plan": "deepseek-ai/DeepSeek-V4-Pro",
     "ping": "deepseek-ai/DeepSeek-V4.1-Flash",
 }
 MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "mechanism_extract": 2500,
-              "mechanism_judge": 3000, "rust_patch": 6000, "ping": 8}
+              "mechanism_judge": 3000, "rust_patch": 6000, "scientist_plan": 2500, "ping": 8}
 # DeepSeek-V4 reasons by default; disable thinking for strict-JSON / unified-diff outputs
 EXTRA_BODY = {"mechanism_extract": {"enable_thinking": False},
               "mechanism_judge": {"enable_thinking": False},
-              "rust_patch": {"enable_thinking": False}}
+              "rust_patch": {"enable_thinking": False},
+              "scientist_plan": {"enable_thinking": False}}
 MAX_PAYLOAD_CHARS = 50_000  # cost guard: sandbox takes full files; big targets stay human
 # 2026-12-13 user word (Goal #26 rival study): monthly cap raised 2M -> 10M; 1M/day stop unchanged
 MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "10000000"))
@@ -114,6 +116,19 @@ SYSTEM_PROMPTS = {
         "and memory-safe (no new unsafe unless strictly required and bounds-checked). "
         "If the mechanism cannot be ported cleanly to this file, output exactly: "
         "CANNOT_PORT: <one-line reason>."
+    ),
+    "scientist_plan": (
+        "You are the principal research scientist for YellowPhoenixOne (Rust ANN engine). "
+        "Given one rival mechanism card and recent lab-notebook lessons, design ONE falsifiable "
+        "experiment and output ONLY strict JSON (no markdown fences, no prose): "
+        "{\"hypothesis\": \"...\", \"lane\": \"query\"|\"build\", \"target_files\": [\"src/...\"], "
+        "\"primary_ef\": 512, \"expected_metric\": \"...\", \"invariants\": [\"...\"], "
+        "\"custom_test\": \"exact #[test] fn name + what invariant/edge case it proves\"}. "
+        "Rules: lane='query' for walk/distance/SIMD/heap/refine changes (src/bin/glove_engine.rs "
+        "and/or src/glove2_kernel.rs); lane='build' for graph-construction/PQ-training changes "
+        "(src/bin/pq_vamana.rs). Prefer primary_ef=512 for walk-heavy mechanisms and 5120 for "
+        "distance-heavy ones. Never repeat a lever or mistake in the lab-notebook lessons. "
+        "Keep the change minimal (<120 diff lines) and dependency-free."
     ),
     "ping": "You are a connectivity check. Answer with exactly what is asked.",
 }
