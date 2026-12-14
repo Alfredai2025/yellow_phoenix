@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 from yp_autonomic import llm_consult as lc  # noqa: E402
 from yp_autonomic.evolution.rust_testbed import is_allowed_target  # noqa: E402
+from scripts import scientist_organs as organs  # noqa: E402
 
 NOTEBOOK = ROOT / "data" / "research_campaign" / "LAB_NOTEBOOK.md"
 
@@ -48,7 +49,10 @@ def _parse_json(raw: str) -> dict:
 
 
 def design_experiment(card: dict) -> dict:
-    """Step A: scientist writes a falsifiable Experiment Plan grounded in prior lab lessons."""
+    """Step A: 0-token graveyard pre-screen -> GEOMATH laws + IDF/CGT recall -> falsifiable Experiment Plan."""
+    skip, why = organs.graveyard_prescreen(card)
+    if skip:
+        return {"_skip": True, "reason": why}
     brief = {
         "name": card.get("name"), "rival": card.get("rival"),
         "source_ref": card.get("source_ref"),
@@ -58,10 +62,22 @@ def design_experiment(card: dict) -> dict:
         "suggested_target": card.get("target_rust_file"),
         "prior_attempt": card.get("_parent_hint", ""),
     }
-    payload = ("RIVAL MECHANISM CARD:\n" + json.dumps(brief, ensure_ascii=False)
-               + "\n\nRECENT LAB NOTEBOOK LESSONS (do not repeat failed approaches unchanged):\n"
-               + load_notebook_lessons())
-    plan = _parse_json(lc.consult("scientist_plan", payload))
+    recalled = organs.recall_similar_experiments(card, k=3)
+    laws = "\n".join(f"- {law}" for law in organs.GEOMATH_LAWS)
+    payload = (
+        "RIVAL MECHANISM CARD:\n" + json.dumps(brief, ensure_ascii=False)
+        + "\n\nGEOMATH CONSTITUTION (your hypothesis MUST obey all 3 laws and name the primary law it exploits):\n" + laws
+        + "\n\nRECALLED SIMILAR PAST EXPERIMENTS + VALIDATED CGT MATH LENSES (from Yellow's own memory):\n" + recalled
+        + "\n\nRECENT LAB NOTEBOOK LESSONS (do not repeat failed approaches unchanged):\n" + load_notebook_lessons()
+        + "\n\nAdd two keys to your JSON: \"geomath_law\": \"LAW-GEOMATH-1|2|3 — how this obeys all three\", "
+          "\"not_a_grave_because\": \"why this is not a repeat of a recalled/graveyard failure\"."
+    )
+    plan = _parse_json(lc.consult("scientist_plan", organs.sanitize_for_llm(payload)))
+    if plan.get("_skip"):
+        return plan
+    plan["recalled_context"] = recalled[:800]
+    plan["geomath_law"] = str(plan.get("geomath_law", ""))[:300]
+    plan["not_a_grave_because"] = str(plan.get("not_a_grave_because", ""))[:300]
     lane = "build" if plan.get("lane") == "build" else "query"
     files = [f for f in (plan.get("target_files") or []) if is_allowed_target(f)]
     if not files:
@@ -87,11 +103,15 @@ def review_experiment(card: dict, plan: dict, patch_text: str, res: dict) -> dic
         "hypothesis": plan.get("hypothesis"), "lane": plan.get("lane"),
         "custom_test_required": plan.get("custom_test"),
         "invariants": plan.get("invariants"),
+        "geomath_law": plan.get("geomath_law"),
+        "not_a_grave_because": plan.get("not_a_grave_because"),
         "measured": {k: res.get(k) for k in (
-            "verdict", "win_ef", "speedup", "qps_base", "qps_new", "recall_base", "recall_new",
+            "verdict", "win_ef", "speedup", "pair_speedup_median", "qps_base", "qps_new", "recall_base", "recall_new",
             "fnv_same", "ladder", "build_base_s", "build_new_s", "rss_base_mb", "rss_new_mb",
             "graph_bytes_base", "graph_bytes_new")},
-        "unified_diff": patch_text[:9000],
+        "ruler_health": res.get("ruler_health"),
+        "cgt_generalization_gate": (res.get("gates") or {}).get("generalization"),
+        "unified_diff": patch_text[:8000],
     }
     payload = (
         "You are REVIEWER #2 (adversarial systems + ANN researcher). Audit this sandbox experiment. "
@@ -103,7 +123,7 @@ def review_experiment(card: dict, plan: dict, patch_text: str, res: dict) -> dic
         + json.dumps(brief, ensure_ascii=False)
     )
     try:
-        rev = _parse_json(lc.consult("mechanism_judge", payload))
+        rev = _parse_json(lc.consult("mechanism_judge", organs.sanitize_for_llm(payload)))
         rev["verdict"] = "ACCEPT" if str(rev.get("verdict", "")).upper().startswith("ACCEPT") else "REJECT"
         rev["reason"] = str(rev.get("reason", ""))[:500]
         rev["followup"] = str(rev.get("followup", ""))[:300]

@@ -23,6 +23,7 @@ ONE gate for every LLM call the organism makes:
 """
 import json
 import os
+import re
 import time
 import urllib.request
 import urllib.error
@@ -146,6 +147,11 @@ def _privacy_gate(payload: str) -> str:
         raise ValueError(f"privacy/cost gate: payload {len(payload)} chars > {MAX_PAYLOAD_CHARS} cap")
     low = payload.lower()
     for marker in FORBIDDEN_MARKERS:
+        if marker == "sk-":
+            # 2026-12-14 fix: bare 'sk-' false-positived on hyphenated code words; match real API keys
+            if re.search(r"\bsk-[A-Za-z0-9_-]{14,}", payload):
+                raise ValueError("privacy gate REFUSED payload containing forbidden marker: 'sk-<api-key>'")
+            continue
         if marker.lower() in low:
             raise ValueError(f"privacy gate REFUSED payload containing forbidden marker: {marker!r}")
     return payload

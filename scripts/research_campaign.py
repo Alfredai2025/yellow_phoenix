@@ -36,6 +36,7 @@ from yp_autonomic.evolution.rust_testbed import (  # noqa: E402
 )
 from scripts import rust_sandbox as rs  # noqa: E402
 from scripts import scientist_loop as sl  # noqa: E402
+from scripts import scientist_organs as organs  # noqa: E402
 
 CAMP_DIR = ROOT / "data" / "research_campaign"
 CARDS_DIR = ROOT / "data" / "rival_study" / "cards"
@@ -527,8 +528,13 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                     card = dict(card)
                     card["impl_sketch"] = card["_parent_hint"] + " Original sketch: " + str(card.get("impl_sketch", ""))
                 plan = sl.design_experiment(card)
-                print(f"[PLAN] {card['name']}: lane={plan['lane']} targets={plan['target_files']} ef={plan['primary_ef']} — {plan['hypothesis'][:110]}", flush=True)
-                files, why = rs.draft_patch(card, plan)
+                if plan.get("_skip"):
+                    files, why = None, f"graveyard_skip: {plan.get('reason', '')}"
+                    state["graveyard_skips"] = int(state.get("graveyard_skips", 0)) + 1
+                    print(f"[GRAVEYARD-SKIP] {card['name']} (0 draft tokens): {plan.get('reason', '')[:120]}", flush=True)
+                else:
+                    print(f"[PLAN] {card['name']}: lane={plan['lane']} targets={plan['target_files']} ef={plan['primary_ef']} — {plan['hypothesis'][:110]}", flush=True)
+                    files, why = rs.draft_patch(card, plan)
                 if files is not None:
                     cache_p.parent.mkdir(parents=True, exist_ok=True)
                     cache_p.write_text(json.dumps({"card_name": card["name"], "plan": plan, "files": files, "drafted_at": _now()}))
@@ -540,7 +546,8 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
         spent = lc._day_tokens() - t0
         if files is None:
             rec = {"ts": _now(), "card_name": card["name"], "rival": card.get("rival"),
-                   "target": card.get("target_rust_file"), "status": "skipped", "stage": "draft",
+                   "target": card.get("target_rust_file"), "status": "skipped",
+                   "stage": ("graveyard_skip" if why.startswith("graveyard_skip:") else "draft"),
                    "campaign_verdict": "FAIL", "error": why[:300], "llm_tokens": spent}
             append_ledger(rec)
             state["fails"] += 1
@@ -605,13 +612,39 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                     res = {"status": "failed", "stage": "compile_retries", "error": cwhy,
                            "compile_attempts": attempts}
                 else:
+                    const_before = organs.constitutional_snapshot()
+                    calib_info = organs.calibrate_and_settle()
                     if plan["lane"] == "build" or "src/bin/pq_vamana.rs" in checked:
                         res = tb.run_build_variant(vid, checked, nq=args.nq, quiet_wait_s=120)
                     else:
                         res = tb.run_variant(vid, checked, ef=int(plan.get("primary_ef") or args.ef),
                                              nq=args.nq, quiet_wait_s=120)
+                        if res.get("status") == "completed":
+                            res["ruler_health"] = organs.ruler_record_and_assess(
+                                int(res.get("win_ef") or res["ef"]), float(res.get("qps_base") or 0),
+                                float(res.get("pair_speedup_median") or res.get("speedup") or 0),
+                                float(res.get("speedup") or 0))
                     res["compile_attempts"] = attempts
-                    # Reviewer #2 audits diff + custom test + numbers BEFORE spending confirmation CPU
+                    res["calibrator"] = calib_info
+                    # Full gate chain on PASS: CGT generalization/stress -> Constitutional hash -> Reviewer #2 -> Confirm -> Court
+                    if res.get("verdict") == "PASS":
+                        gates = {"calibrator": calib_info, "constitutional": organs.constitutional_check(const_before)}
+                        if res.get("lane") != "build":
+                            win_ef = int(res.get("win_ef") or res["ef"])
+                            print(f"[CGT-GATE] {card['name']}: held-out + noise-shift + 1k stress gate at ef={win_ef} ...", flush=True)
+                            gates["generalization"] = organs.run_generalization_and_stress_gate(
+                                tb, rs.SANDBOX_TARGET / "release" / "glove_engine", win_ef)
+                        else:
+                            gates["generalization"] = {"passed": True, "note": "build-lane exact-GT recall already enforced"}
+                        res["gates"] = gates
+                        if not gates["constitutional"].get("live_tree_unchanged", False):
+                            res["verdict"] = "BENCH-FAILED"
+                            res["stage"] = "live_tree_tamper_detected"
+                            audit_event("CAMPAIGN_ERROR", f"LIVE TREE HASH CHANGED during {card['name']} — aborted", "CRITICAL")
+                        elif not gates["generalization"].get("passed", False):
+                            res["verdict"] = "NO-GAIN"
+                            res["stage"] = "generalization_gate_failed"
+                            print(f"[CGT-GATE-FAIL] {card['name']}: failed held-out/shift/stress generalization", flush=True)
                     if res.get("verdict") == "PASS":
                         patch_txt = Path(res["patch_path"]).read_text() if res.get("patch_path") else ""
                         review = sl.review_experiment(card, plan, patch_txt, res)
@@ -632,6 +665,11 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                             if conf.get("verdict") != "PASS":
                                 res["verdict"] = "NO-GAIN"
                                 res["stage"] = "unconfirmed_win"
+                            else:
+                                res["court"] = organs.court_and_meta_review(card, plan, res, res.get("gates") or {})
+                                if not res["court"].get("promotion_eligible_for_human_review"):
+                                    res["verdict"] = "NO-GAIN"
+                                    res["stage"] = "court_hold"
                     rs.write_report(vid, card, res)
             except Exception as e:
                 res = {"status": "failed", "stage": "exception", "error": repr(e)}
@@ -657,11 +695,15 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 "compile_attempts": res.get("compile_attempts", 0),
                 "confirm_speedup": res.get("confirm_speedup"), "confirm_verdict": res.get("confirm_verdict"),
                 "review": review,
+                "ruler_health": res.get("ruler_health"),
+                "gates": res.get("gates"),
+                "court": res.get("court"),
                 "patch_path": res.get("patch_path"), "error": res.get("error"),
                 "basis": res.get("basis") or f"MEASURED (Xeon Silver 4216 VM / GloVe-200 / 1M graph / ef={res.get('ef', args.ef)} + ladder / k=100 / 3-pair median)",
             }
             append_ledger(rec)
             sl.append_lab_notebook(card, plan, rec, review)
+            rec["sie_persist"] = organs.persist_learning_and_causal(card, plan, rec)
             results.append(rec)
             safe = re.sub(r"[^a-z0-9]+", "_", card["name"].lower())[:50]
             cache_p = CAMP_DIR / "drafts" / f"{safe}.json"
@@ -802,6 +844,11 @@ def main():
         audit_event("CAMPAIGN_ERROR", "self-test-crash: injected RuntimeError for enterprise alert verification", "ERROR")
         raise RuntimeError("self-test-crash: injected RuntimeError for enterprise alert verification")
 
+    if not args.dry_run:
+        rec_rep = organs.startup_reconcile()
+        organs.register_dormant_levers()
+        print(f"[STARTUP-RECONCILE] {rec_rep}", flush=True)
+
     rng = random.Random(args.seed)
     state = load_state()
     if breaker_cooling(state):
@@ -852,7 +899,15 @@ def main():
                                 f"Wins={state['wins']} NoGain={state['no_gains']} Fail={state['fails']}")
                     state["_last_terminal_audit"] = "pool_exhausted"
                 break
-            batch = select_batch(candidates, ledger, bandit, args.batch_size, rng)
+            if rnd % 3 == 2 and args.batch_size >= 2:
+                pair = organs.compose_pair(candidates, ledger)
+                if pair:
+                    batch = [pair] + select_batch(candidates, ledger, bandit, args.batch_size - 1, rng)
+                    print(f"[CGT-COMPOSER] composed pair: {pair['name']}", flush=True)
+                else:
+                    batch = select_batch(candidates, ledger, bandit, args.batch_size, rng)
+            else:
+                batch = select_batch(candidates, ledger, bandit, args.batch_size, rng)
             print(f"=== ROUND {rnd + 1}: {[c['name'] for c in batch]} "
                   f"(pool={len(candidates)}, tokens={info['tokens']}, est=${info['est_usd']:.3f}) ===", flush=True)
             if args.dry_run:
@@ -880,6 +935,12 @@ def main():
         state["last_heartbeat"] = time.time()
         if not args.dry_run and state.get("rounds", 0) > 0 and state.get("status") != "breaker_tripped":
             state["next_batch_after"] = time.time() + CAMP_COOLDOWN_S
+        if not args.dry_run:
+            try:
+                jan = organs.janitor_sweep()
+                print(f"[JANITOR] {jan}", flush=True)
+            except Exception:
+                pass
         save_state(state)
         write_campaign_report(state, campaign_usage(state["started_at"]))
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
