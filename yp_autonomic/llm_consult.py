@@ -163,7 +163,7 @@ LOCAL_HEALTH_URL = LOCAL_API_URL.replace("/v1/chat/completions", "/health")
 LOCAL_MODEL_NAME = "local/Qwen2.5-Coder-7B-Instruct-Q4_K_M"
 LOCAL_ENABLED = os.environ.get("YP_LOCAL_LLM", "1") == "1"
 LOCAL_FIRST_CLASSES = {"mechanism_extract", "gap_analysis", "ping", "scientist_plan", "rust_patch"}
-_LOCAL_MAX_OUT = {"ping": 8, "gap_analysis": 1500, "mechanism_extract": 2000, "scientist_plan": 1600, "rust_patch": 3000}
+_LOCAL_MAX_OUT = {"ping": 16, "gap_analysis": 600, "mechanism_extract": 1200, "scientist_plan": 500, "rust_patch": 2500}
 _HEALTH_CACHE = {"ts": 0.0, "ok": False}
 
 
@@ -247,7 +247,7 @@ def _try_local(prompt_class: str, payload: str):
     """Returns usable local text, or None to escalate to cloud."""
     t0 = time.monotonic()
     max_out = _LOCAL_MAX_OUT.get(prompt_class, min(MAX_TOKENS[prompt_class], 2000))
-    body = json.dumps({
+    body_dict = {
         "model": LOCAL_MODEL_NAME,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPTS[prompt_class]},
@@ -257,8 +257,11 @@ def _try_local(prompt_class: str, payload: str):
         "temperature": 0.15,
         "cache_prompt": True,
         "chat_template_kwargs": {"enable_thinking": False},
-    }).encode()
-    timeout_s = 300 if prompt_class in ("rust_patch", "mechanism_extract") else 220
+    }
+    if prompt_class == "scientist_plan":
+        body_dict["response_format"] = {"type": "json_object"}
+    body = json.dumps(body_dict).encode()
+    timeout_s = 900  # local tokens are $0; 7B on CPU needs time to finish without rambling
     try:
         req = urllib.request.Request(LOCAL_API_URL, data=body, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
