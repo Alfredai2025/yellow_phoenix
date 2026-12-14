@@ -169,7 +169,7 @@ def generate_idea(st):
         cm = os.path.join(BASE, "CONNECTION_MAP_20261130.md")
         if os.path.exists(cm):
             ctx.append("CONNECTION MAP (the organism's wiring, current):")
-            ctx.append(open(cm, encoding="utf-8", errors="replace").read()[:3000])
+            ctx.append(open(cm, encoding="utf-8", errors="replace").read()[:1200])
         st_prev = load_state()
         done_desc = st_prev.get("processed_desc", [])[-10:]
         if done_desc:
@@ -182,7 +182,7 @@ def generate_idea(st):
     # problems) — its own ranked chronic wounds become the PRIORITY agenda.
     try:
         sd = json.load(open(os.path.join(BASE, "data", "self_diagnosis.json")))
-        probs = sd.get("problems", [])[:6]  # busy-knobs 2026-12-03: wider agenda (was 3)
+        probs = sd.get("problems", [])[:4]  # busy-knobs 2026-12-03: wider agenda (was 3)
         if probs:
             lines = ["YOUR OWN CHRONIC PROBLEMS (self-diagnosed from your action "
                      "ledger — a fix for one of THESE outranks any other idea):"]
@@ -229,7 +229,7 @@ def generate_idea(st):
             q = ",".join("?" * len(words))
             rows = kdb.execute(
                 "SELECT DISTINCT p.title FROM keyword_index k JOIN papers p ON p.arxiv_id = k.arxiv_id "
-                "WHERE k.word IN (" + q + ") LIMIT 12", words).fetchall()
+                "WHERE k.word IN (" + q + ") LIMIT 6", words).fetchall()
             kdb.close()
             if rows:
                 payload = ("LIBRARY KNOWLEDGE (the organism's own knowledge base - let it inform a NON-obvious idea):\n"
@@ -245,7 +245,7 @@ def generate_idea(st):
         if os.path.exists(kg):
             g = json.load(open(kg))
             ents = sorted(g.get("entities", {}).items(),
-                          key=lambda kv: -(kv[1].get("sources", 0)))[:10]
+                          key=lambda kv: -(kv[1].get("sources", 0)))[:5]
             if ents:
                 payload = ("READING ROOM (the organism's own study graph — the entities it has been "
                            "reading most; let them inform a NON-obvious idea):\n"
@@ -253,7 +253,7 @@ def generate_idea(st):
                                        for name, e in ents) + "\n\n") + payload
     except Exception:
         pass
-    out = consult("gap_analysis", payload)
+    out = consult("gap_analysis", payload[:4500])  # cap prompt ~1.1k tok so local 7B finishes in <240s
     m = {}
     for line in out.splitlines():
         for key in ("TARGET", "DESCRIPTION", "RATIONALE"):

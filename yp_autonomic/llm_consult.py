@@ -163,7 +163,7 @@ LOCAL_HEALTH_URL = LOCAL_API_URL.replace("/v1/chat/completions", "/health")
 LOCAL_MODEL_NAME = "local/Qwen2.5-Coder-7B-Instruct-Q4_K_M"
 LOCAL_ENABLED = os.environ.get("YP_LOCAL_LLM", "1") == "1"
 LOCAL_FIRST_CLASSES = {"mechanism_extract", "gap_analysis", "ping", "scientist_plan", "rust_patch"}
-_LOCAL_MAX_OUT = {"ping": 16, "gap_analysis": 600, "mechanism_extract": 1200, "scientist_plan": 500, "rust_patch": 2500}
+_LOCAL_MAX_OUT = {"ping": 16, "gap_analysis": 140, "mechanism_extract": 1200, "scientist_plan": 500, "rust_patch": 2500}
 _HEALTH_CACHE = {"ts": 0.0, "ok": False}
 
 
@@ -260,8 +260,10 @@ def _try_local(prompt_class: str, payload: str):
     }
     if prompt_class == "scientist_plan":
         body_dict["response_format"] = {"type": "json_object"}
+    elif prompt_class == "gap_analysis":
+        body_dict["stop"] = ["\n\n"]  # thought_loop expects TARGET/DESCRIPTION/RATIONALE lines
     body = json.dumps(body_dict).encode()
-    timeout_s = 900  # local tokens are $0; 7B on CPU needs time to finish without rambling
+    timeout_s = 240 if prompt_class == "gap_analysis" else 900
     try:
         req = urllib.request.Request(LOCAL_API_URL, data=body, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
