@@ -188,8 +188,12 @@ def library_context(card: dict) -> str:
     lines = []
     hits = _sah_search(_sah_hash(text), k=3)
     if hits:
-        parts = [f"tag={h[\"tag\"]} hamming={h[\"hamming\"]}" + (f" title={h[\"title\"][:60]}" if h["title"] else "")
-                 for h in hits]
+        parts = []
+        for h in hits:
+            s = "tag=%d hamming=%d" % (h["tag"], h["hamming"])
+            if h["title"]:
+                s += " title=" + h["title"][:60]
+            parts.append(s)
         lines.append("- SAH spectral beacons: " + "; ".join(parts))
     try:
         if KG_PATH.exists():
@@ -199,21 +203,21 @@ def library_context(card: dict) -> str:
             for name, e in ents.items():
                 nt = _tokens(name)
                 if nt and (nt <= toks or any(len(w) > 4 and w in text.lower() for w in nt)):
-                    rels = [f"{r}->{, .join(v[:2])}" for r, v in (e.get("relations") or {}).items() if v]
-                    matched.append((int(e.get("sources", 0)), f"{name} ({e.get(\"kind\",\"\")}): " + "; ".join(rels[:2])))
+                    rels = ["%s->%s" % (r, ", ".join(v[:2])) for r, v in (e.get("relations") or {}).items() if v]
+                    matched.append((int(e.get("sources", 0)), "%s (%s): %s" % (name, e.get("kind", ""), "; ".join(rels[:2]))))
             for _, s in sorted(matched, reverse=True)[:3]:
                 lines.append("- KG entity: " + s)
     except Exception:
         pass
     try:
-        db = sqlite3.connect(f"file:{AUTONOMIC_DB}?mode=ro", uri=True, timeout=2)
+        db = sqlite3.connect("file:%s?mode=ro" % AUTONOMIC_DB, uri=True, timeout=2)
         rows = db.execute(
             "SELECT category, action_type, attempts, successes, success_rate FROM learnings "
-            "WHERE sensor IN (\"research_campaign\", \"scientist\", \"study\") OR category LIKE \"%mechanism%\" "
+            "WHERE sensor IN ('research_campaign', 'scientist', 'study') OR category LIKE '%mechanism%' "
             "ORDER BY attempts DESC LIMIT 5").fetchall()
         db.close()
         for cat, act, att, suc, rate in rows:
-            lines.append(f"- learnings DB: {cat}:{act} -> {suc}/{att} succeeded ({rate:.2f})")
+            lines.append("- learnings DB: %s:%s -> %s/%s succeeded (%.2f)" % (cat, act, suc, att, rate))
     except Exception:
         pass
     if not lines:
@@ -229,17 +233,20 @@ def store_draft(card: dict, plan: dict):
     target = (plan.get("target_files") or [card.get("target_rust_file") or ""])[0]
     th = hashlib.md5(text.encode()).hexdigest()
     qh = _sah_hash(text)
+    clean_plan = {k: v for k, v in plan.items() if not k.startswith("_cache")}
     try:
         with _conn() as c:
+            prev = c.execute(
+                "SELECT validated, verdict, access_count FROM plan_embeddings WHERE text_hash = ?", (th,)
+            ).fetchone()
+            val, verd, acc = prev if prev else (0, "", 0)
             c.execute(
                 "INSERT OR REPLACE INTO plan_embeddings "
                 "(id, text_hash, card_name, lane, target_file, content, embedding, sah_hash, plan_json, validated, verdict, timestamp, access_count) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT validated FROM plan_embeddings WHERE text_hash=?),0), "
-                "COALESCE((SELECT verdict FROM plan_embeddings WHERE text_hash=?),\"\"), ?, "
-                "COALESCE((SELECT access_count FROM plan_embeddings WHERE text_hash=?),0))",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (th, th, card.get("name", ""), plan.get("lane", "query"), target, text,
-                 json.dumps(_embed_128(text)), qh.hex() if qh else "", json.dumps(plan),
-                 th, th, time.time(), th))
+                 json.dumps(_embed_128(text)), qh.hex() if qh else "", json.dumps(clean_plan),
+                 val, verd, time.time(), acc))
     except Exception:
         pass
 

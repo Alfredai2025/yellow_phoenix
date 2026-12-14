@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 from yp_autonomic import llm_consult as lc  # noqa: E402
 from yp_autonomic.evolution.rust_testbed import is_allowed_target  # noqa: E402
 from scripts import scientist_organs as organs  # noqa: E402
+from scripts import pre_llm_precedent as precedent  # noqa: E402
 
 NOTEBOOK = ROOT / "data" / "research_campaign" / "LAB_NOTEBOOK.md"
 
@@ -63,7 +64,13 @@ def design_experiment(card: dict, rag_hint: str = "") -> dict:
         "suggested_target": card.get("target_rust_file"),
         "prior_attempt": card.get("_parent_hint", ""),
     }
-    recalled = organs.recall_similar_experiments(card, k=3)
+    # 0-token pre-LLM gate (2026-12-14, user word): Alfred CorticalMesh + SAH beacon + Yellow library/KG/learnings.
+    # ONLY compiled+validated plans with same lane/target + cosine>=0.90 + Jaccard>=0.55 + Hamming<=140 bypass.
+    hit = precedent.lookup_validated_plan(card)
+    if hit is not None:
+        return hit
+    lib_hint = precedent.library_context(card)
+    recalled = ((lib_hint + "\n\n") if lib_hint else "") + organs.recall_similar_experiments(card, k=3)
     laws = "\n".join(f"- {law}" for law in organs.GEOMATH_LAWS)
     payload = (
         "RIVAL MECHANISM CARD:\n" + json.dumps(brief, ensure_ascii=False)
@@ -95,6 +102,7 @@ def design_experiment(card: dict, rag_hint: str = "") -> dict:
     plan["primary_ef"] = ef if ef in (128, 256, 512, 1024, 2048, 5120) else 512
     plan["hypothesis"] = str(plan.get("hypothesis", ""))[:500]
     plan["custom_test"] = str(plan.get("custom_test", ""))[:400]
+    precedent.store_draft(card, plan)
     return plan
 
 

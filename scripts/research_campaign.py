@@ -36,7 +36,8 @@ from yp_autonomic.evolution.rust_testbed import (  # noqa: E402
 )
 from scripts import rust_sandbox as rs  # noqa: E402
 from scripts import scientist_loop as sl  # noqa: E402
-from scripts import scientist_organs as organs  # noqa: E402
+from scripts import scientist_organs as organs
+from scripts import pre_llm_precedent as precedent  # noqa: E402
 
 CAMP_DIR = ROOT / "data" / "research_campaign"
 CARDS_DIR = ROOT / "data" / "rival_study" / "cards"
@@ -724,6 +725,8 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 "basis": res.get("basis") or f"MEASURED (Xeon Silver 4216 VM / GloVe-200 / 1M graph / ef={res.get('ef', args.ef)} + ladder / k=100 / 3-pair median)",
             }
             append_ledger(rec)
+            precedent.mark_validated(card["name"], compiled_ok=(res.get("status") == "completed"),
+                                     verdict=str(cv))
             sl.append_lab_notebook(card, plan, rec, review)
             rec["sie_persist"] = organs.persist_learning_and_causal(card, plan, rec)
             results.append(rec)
