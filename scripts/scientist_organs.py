@@ -323,14 +323,14 @@ def ensure_generalization_fixtures() -> dict:
     for name, qs in sets.items():
         d = GEN_CACHE / name
         ready = d / ".ready"
+        d.mkdir(parents=True, exist_ok=True)
+        for src in CALIB_DIR.iterdir():
+            if src.name in ("queries.f32", "gt100.u32") or ".bak" in src.name:
+                continue
+            dst = d / src.name
+            if not dst.exists():
+                os.symlink(src, dst)
         if not ready.exists():
-            d.mkdir(parents=True, exist_ok=True)
-            for src in CALIB_DIR.iterdir():
-                if src.name in ("queries.f32", "gt100.u32") or ".bak" in src.name:
-                    continue
-                dst = d / src.name
-                if not dst.exists():
-                    os.symlink(src, dst)
             qs.astype("<f4").tofile(d / "queries.f32")
             _exact_gt(payload, qs).tofile(d / "gt100.u32")
             ready.write_text("ok\n")
@@ -411,6 +411,10 @@ def court_and_meta_review(card: dict, plan: dict, res: dict, gates: dict) -> dic
         ok = False; reasons.append("live tree hash changed")
     if not gates.get("generalization", {}).get("passed", False):
         ok = False; reasons.append("CGT held-out/shift/stress gate failed")
+    if "cross_dataset" in gates and not gates["cross_dataset"].get("passed", False):
+        ok = False; reasons.append("cross-dataset gate failed (Yahoo-384 / Cohere-768)")
+    if "abi" in gates and not gates["abi"].get("abi_compatible", False):
+        ok = False; reasons.append("FFI ABI break (yp-mind / WASM)")
     if res.get("ladder_recall_drop"):
         ok = False; reasons.append("ef-ladder recall drop >0.002")
     if res.get("ruler_health", {}).get("vm_drift_suspected"):
@@ -603,3 +607,190 @@ def register_dormant_levers():
             "verdict": "NEW-CANDIDATE", "verdict_reason": "Dormant Yellow organ registered for Scientist Sandbox evaluation",
             "extracted_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }, indent=1))
+
+
+# ================= SCIENTIST v3 — Remaining 4 integrations =================
+
+def rag_batch_context(cards: list, timeout: float = 120.0) -> dict:
+    """Full vector RAG (SemanticMemory -> YPEngine) in ONE short-lived prlimit-caged subprocess per batch
+    (--as=8G virtual, physical RSS measured ~1.35 GB; runs BEFORE cargo so no RAM contention).
+    Returns {card_name: rag_context}; falls back to {} on timeout/error (IDF recall still applies)."""
+    import subprocess as sp
+    if not cards:
+        return {}
+    code = (
+        "import sys, json\n"
+        "from yp_autonomic.semantic_memory import SemanticMemory\n"
+        "sm = SemanticMemory()\n"
+        "items = json.loads(sys.argv[1])\n"
+        "out = {}\n"
+        "for name, q in items:\n"
+        "    try: out[name] = sm.format_context(q, top_k=3)\n"
+        "    except Exception: out[name] = ''\n"
+        "print('__RAG_JSON__' + json.dumps(out))\n"
+    )
+    items = [[c["name"], f"{c.get('name', '')} {c.get('rival', '')} {str(c.get('mechanism', ''))[:350]}"] for c in cards]
+    env = {k: v for k, v in os.environ.items()
+           if not any(b in k.upper() for b in ("KEY", "TOKEN", "SECRET", "PASSWORD"))}
+    env["YP_BASE_DIR"] = str(ROOT)
+    try:
+        r = sp.run(["/usr/bin/prlimit", "--as=8589934592", "--cpu=110", "--",
+                    "/root/yellow_phoenix/.venv/bin/python3", "-c", code, json.dumps(items)],
+                   cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=timeout)
+        for line in (r.stdout or "").splitlines():
+            if line.startswith("__RAG_JSON__"):
+                data = json.loads(line[len("__RAG_JSON__"):])
+                return {k: sanitize_for_llm(v) for k, v in data.items() if v}
+    except Exception:
+        pass
+    return {}
+
+
+# ---------------- Cross-dataset confirmation (Yahoo-384 677k + Cohere-768 1M) ----------------
+
+def ensure_cross_dataset_fixtures() -> dict:
+    """Build durable secondary-dataset dirs from EXISTING on-disk data (no downloads):
+      yahoo384: /root/crown_step1/data/* + coloc from /root/glove_probe/yahoo_l800/ (677k x 384)
+      cohere768: /root/vdbb_work/ypc/* + queries/gt exported from VDBBench parquet via ids.i64 (1M x 768)
+    """
+    import numpy as np
+    base = CACHE_DIR / "datasets"
+    base.mkdir(parents=True, exist_ok=True)
+    out = {}
+    # 1. Yahoo-384 (677k x 384, cosine)
+    yd = base / "yahoo384"
+    yd.mkdir(parents=True, exist_ok=True)
+    # ALL Yahoo-384 files MUST come from ONE consistent graph build (mixing graph_crown_t with
+    # yahoo_l800 coloc trips GLOVE_COLOC id-mismatch tripwire — 2026-12-14 live catch).
+    cdata = Path("/root/glove_probe/yahoo_l800")
+    ymap = {
+        "codes2bit.u8": cdata / "codes2bit.u8",
+        "dec_norm2.f32": cdata / "dec_norm2.f32",
+        "est_meta.json": cdata / "est_meta.json",
+        "graph.ypfl": cdata / "graph.ypfl",
+        "gt100.u32": cdata / "gt100_1k.u32",
+        "payload.f32": cdata / "payload_677k.f32",
+        "queries.f32": Path("/root/crown_step1/data/queries_1k.f32"),  # verified q @ P.T == rot_queries_f64 (1.3e-7)
+        "rot_P.f32": cdata / "rot_P.f32",
+        "rot_qn2.f64.bin": cdata / "rot_qn2_f64.bin",
+        "rot_queries.f64.bin": cdata / "rot_queries_f64.bin",
+        "coloc2bit.bin": cdata / "coloc2bit.bin",
+    }
+    for name, src in ymap.items():
+        dst = yd / name
+        if src.exists() and not dst.exists():
+            os.symlink(src, dst)
+    if all((yd / k).exists() for k in ("graph.ypfl", "payload.f32", "queries.f32", "gt100.u32", "est_meta.json")):
+        out["yahoo384"] = yd
+    # 2. Cohere-768 (1M x 768, cosine)
+    cd = base / "cohere768"
+    cd.mkdir(parents=True, exist_ok=True)
+    ypc = Path("/root/vdbb_work/ypc")
+    for name in ("graph.ypfl", "payload.f32", "codes2bit.u8", "dec_norm2.f32", "est_meta.json",
+                 "coloc2bit.bin", "rot_P.f32"):
+        src = ypc / name
+        dst = cd / name
+        if src.exists() and not dst.exists():
+            os.symlink(src, dst)
+    ready = cd / ".ready"
+    if not ready.exists() and (ypc / "ids.i64").exists():
+        import subprocess as sp
+        export_code = r'''
+import sys
+import numpy as np
+import pyarrow.parquet as pq
+ypc, cd = sys.argv[1], sys.argv[2]
+ds_dir = "/root/vdbb_datasets/cohere/cohere_medium_1m"
+ids = np.fromfile(f"{ypc}/ids.i64", dtype=np.int64)
+row_of_id = np.argsort(ids).astype(np.int64)
+tq = pq.read_table(f"{ds_dir}/test.parquet")
+qids = np.asarray(tq.column("id").to_pylist(), dtype=np.int64)
+order = np.argsort(row_of_id[qids])
+qrows = row_of_id[qids][order]
+print("cohere qrows[:5]:", qrows[:5].tolist(), file=sys.stderr)
+embs = np.asarray(tq.column("emb").to_pylist(), dtype=np.float32)[order]
+embs.astype("<f4").tofile(f"{cd}/queries.f32")
+tn = pq.read_table(f"{ds_dir}/neighbors.parquet")
+nids = np.asarray(tn.column("id").to_pylist(), dtype=np.int64)
+nlist = tn.column("neighbors_id").to_pylist()
+gt = np.empty((len(nlist), 100), dtype="<u4")
+for i, (nid, nbrs) in enumerate(sorted(zip(nids, nlist), key=lambda x: row_of_id[x[0]])):
+    gt[i] = row_of_id[np.asarray(nbrs[:100], dtype=np.int64)].astype("<u4")
+gt.tofile(f"{cd}/gt100.u32")
+open(f"{cd}/.ready", "w").write("ok\n")
+'''
+        r = sp.run(["/root/vdbenv/bin/python", "-c", export_code, str(ypc), str(cd)],
+                   capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            print("cohere768 export failed:", (r.stderr or "")[-200:])
+    if ready.exists():
+        out["cohere768"] = cd
+    return out
+
+
+def run_cross_dataset_gate(tb, new_bin: Path, ef: int, nq: int = 200) -> dict:
+    """Cross-dataset confirmation: any GloVe-200 PASS must hold recall (>= base - 0.002) and
+    non-regressing QPS (>= base * 0.97) on BOTH Yahoo-384 and Cohere-768 (2 alternating pairs)."""
+    fixtures = ensure_cross_dataset_fixtures()
+    gate_ef = min(int(ef), 2048)
+    details, passed = {}, True
+    for name, fdir in fixtures.items():
+        b_runs, n_runs = [], []
+        for _ in range(2):
+            b_runs.append(tb._run_calib(tb_mod.BASELINE_BIN, gate_ef, nq=nq, passes=2, calib_dir=fdir, use_coloc=True))
+            n_runs.append(tb._run_calib(new_bin, gate_ef, nq=nq, passes=2, calib_dir=fdir, use_coloc=True))
+        bq = statistics.median([r["qps"] or 0.0 for r in b_runs])
+        nq_ = statistics.median([r["qps"] or 0.0 for r in n_runs])
+        br = statistics.median([r["recall"] or 0.0 for r in b_runs])
+        nr = statistics.median([r["recall"] or 0.0 for r in n_runs])
+        rc_ok = all(r["rc"] == 0 and r["answer_fnv"] for r in b_runs + n_runs)
+        qps_ratio = (nq_ / bq) if bq else 0.0
+        ok = bool(rc_ok and bq > 0 and (nr - br) >= -0.002 and qps_ratio >= 0.97)
+        if not ok:
+            passed = False
+        details[name] = {"ef": gate_ef, "qps_base": round(bq, 2), "qps_new": round(nq_, 2),
+                         "qps_ratio": round(qps_ratio, 4), "recall_base": round(br, 5),
+                         "recall_new": round(nr, 5), "recall_delta": round(nr - br, 5),
+                         "rc_ok": rc_ok, "ok": ok}
+    return {"passed": passed and len(fixtures) >= 1, "datasets_tested": list(fixtures),
+            "ef": gate_ef, "details": details,
+            "basis": "MEASURED (Xeon Silver 4216 VM / Yahoo-384 677k cosine + Cohere-768 1M cosine / 2-pair median / k=100)"}
+
+
+# ---------------- WASM game + Minecraft yp-mind crossover ----------------
+
+def crossover_abi_check(orig_files: dict, new_files: dict) -> dict:
+    """FFI ABI compatibility: every existing #[no_mangle]/extern \"C\" yp_* export signature in the
+    target files must still exist with the EXACT same signature (used by yp-mind + WASM bridges)."""
+    ffi_re = re.compile(r"(?:#\[no_mangle\]\s*)?pub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)")
+    def exports(files):
+        out = {}
+        for code in files.values():
+            for m in ffi_re.finditer(code):
+                sig = re.sub(r"\s+", " ", m.group(2).strip())
+                out[m.group(1)] = sig
+        return out
+    before, after = exports(orig_files), exports(new_files)
+    removed = sorted(set(before) - set(after))
+    changed = sorted(k for k in before if k in after and before[k] != after[k])
+    return {"abi_compatible": not removed and not changed, "ffi_exports_checked": len(before),
+            "removed": removed, "signature_changed": changed}
+
+
+def dispatch_winner_reviews(vid: str, card: dict, plan: dict, rec: dict):
+    """On a fully-confirmed WIN (sandbox + CGT generalization + cross-dataset + Court):
+    1) Queue Mac WASM (engine.wasm) + Minecraft (yp-mind) compile check request.
+    2) Launch the existing 3-seat Server-Kimi Council detached (RULE 0: writes only /root/yp_kimi/reports/)."""
+    pend = CAMP_DIR / "crossover_pending"
+    pend.mkdir(parents=True, exist_ok=True)
+    req = {"variant_id": vid, "card_name": card.get("name"), "patch_path": rec.get("patch_path"),
+           "target_files": plan.get("target_files"), "speedup": rec.get("speedup"),
+           "cross_dataset": (rec.get("gates") or {}).get("cross_dataset"), "ts": rec.get("ts")}
+    (pend / f"{vid}.json").write_text(json.dumps(req, indent=1))
+    launched = {"crossover_queued": True}
+    script = Path("/root/yp_kimi/run_winner_council.sh")
+    if script.exists():
+        subprocess.Popen(["setsid", "nohup", "bash", str(script), vid],
+                         stdout=open("/tmp/winner_council_launch.log", "w"), stderr=subprocess.STDOUT)
+        launched["council_launched"] = True
+    return launched

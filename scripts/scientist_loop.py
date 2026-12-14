@@ -48,11 +48,12 @@ def _parse_json(raw: str) -> dict:
     return json.loads(s)
 
 
-def design_experiment(card: dict) -> dict:
-    """Step A: 0-token graveyard pre-screen -> GEOMATH laws + IDF/CGT recall -> falsifiable Experiment Plan."""
-    skip, why = organs.graveyard_prescreen(card)
-    if skip:
-        return {"_skip": True, "reason": why}
+def design_experiment(card: dict, rag_hint: str = "") -> dict:
+    """Step A: 0-token graveyard pre-screen -> GEOMATH laws + full vector RAG + IDF/CGT recall -> Plan."""
+    if not card.get("_is_pair"):
+        skip, why = organs.graveyard_prescreen(card)
+        if skip:
+            return {"_skip": True, "reason": why}
     brief = {
         "name": card.get("name"), "rival": card.get("rival"),
         "source_ref": card.get("source_ref"),
@@ -67,6 +68,7 @@ def design_experiment(card: dict) -> dict:
     payload = (
         "RIVAL MECHANISM CARD:\n" + json.dumps(brief, ensure_ascii=False)
         + "\n\nGEOMATH CONSTITUTION (your hypothesis MUST obey all 3 laws and name the primary law it exploits):\n" + laws
+        + ("\n\nFULL VECTOR RAG (SemanticMemory / YPEngine library recall):\n" + rag_hint if rag_hint else "")
         + "\n\nRECALLED SIMILAR PAST EXPERIMENTS + VALIDATED CGT MATH LENSES (from Yellow's own memory):\n" + recalled
         + "\n\nRECENT LAB NOTEBOOK LESSONS (do not repeat failed approaches unchanged):\n" + load_notebook_lessons()
         + "\n\nAdd two keys to your JSON: \"geomath_law\": \"LAW-GEOMATH-1|2|3 — how this obeys all three\", "

@@ -502,6 +502,9 @@ def notify(title: str, body: str):
 
 def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
     """Draft patches (organism awake), then benchmark them together inside ONE quiet window."""
+    rag_map = {} if args.dry_run else organs.rag_batch_context(batch)
+    if rag_map:
+        print(f"[VECTOR-RAG] SemanticMemory recalled library context for {len(rag_map)}/{len(batch)} cards", flush=True)
     drafted = []
     for card in batch:
         ok, why = budget_ok(state)
@@ -527,7 +530,7 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 if card.get("_parent_hint"):
                     card = dict(card)
                     card["impl_sketch"] = card["_parent_hint"] + " Original sketch: " + str(card.get("impl_sketch", ""))
-                plan = sl.design_experiment(card)
+                plan = sl.design_experiment(card, rag_hint=rag_map.get(card["name"], ""))
                 if plan.get("_skip"):
                     files, why = None, f"graveyard_skip: {plan.get('reason', '')}"
                     state["graveyard_skips"] = int(state.get("graveyard_skips", 0)) + 1
@@ -629,11 +632,25 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                     # Full gate chain on PASS: CGT generalization/stress -> Constitutional hash -> Reviewer #2 -> Confirm -> Court
                     if res.get("verdict") == "PASS":
                         gates = {"calibrator": calib_info, "constitutional": organs.constitutional_check(const_before)}
-                        if res.get("lane") != "build":
+                        orig_for_abi = {rel: (ROOT / rel).read_text(encoding="utf-8")
+                                        for rel in checked if (ROOT / rel).exists()}
+                        gates["abi"] = organs.crossover_abi_check(orig_for_abi, checked)
+                        if not gates["abi"]["abi_compatible"]:
+                            res["verdict"] = "NO-GAIN"
+                            res["stage"] = "ffi_abi_break"
+                            print(f"[ABI-BREAK] {card['name']}: {gates['abi']}", flush=True)
+                        elif res.get("lane") != "build":
                             win_ef = int(res.get("win_ef") or res["ef"])
                             print(f"[CGT-GATE] {card['name']}: held-out + noise-shift + 1k stress gate at ef={win_ef} ...", flush=True)
                             gates["generalization"] = organs.run_generalization_and_stress_gate(
                                 tb, rs.SANDBOX_TARGET / "release" / "glove_engine", win_ef)
+                            if gates["generalization"].get("passed"):
+                                print(f"[CROSS-DATASET] {card['name']}: Yahoo-384 + Cohere-768 confirmation ...", flush=True)
+                                gates["cross_dataset"] = organs.run_cross_dataset_gate(
+                                    tb, rs.SANDBOX_TARGET / "release" / "glove_engine", win_ef)
+                                if not gates["cross_dataset"].get("passed"):
+                                    res["verdict"] = "NO-GAIN"
+                                    res["stage"] = "cross_dataset_gate_failed"
                         else:
                             gates["generalization"] = {"passed": True, "note": "build-lane exact-GT recall already enforced"}
                         res["gates"] = gates
@@ -726,6 +743,7 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 tripped = False
             if cv == "WIN":
                 state["wins"] += 1
+                rec["reviews_dispatched"] = organs.dispatch_winner_reviews(vid, card, plan, rec)
                 audit_event("CAMPAIGN_WIN",
                             f"🏆 {card['name']} ({card.get('rival')}): QPS {rec['qps_base']} → {rec['qps_new']} "
                             f"({rec['speedup']}×, confirm {rec.get('confirm_speedup')}×) · "
@@ -792,7 +810,7 @@ def _launch_detached(batch_size: int):
         # NO --collect: systemd garbage-collects failed transient units under --collect,
         # hiding crashes from FailedUnitsSensor / Gatus / self_diagnosis (2026-12-14 live-fire catch).
         "systemd-run", "--quiet", "--unit", "camp-worker",
-        "--property", "MemoryMax=4G", "--property", "CPUQuota=400%", "--property", "Nice=10",
+        "--property", "MemoryMax=6G", "--property", "CPUQuota=400%", "--property", "Nice=10",
         "--working-directory", str(ROOT),
         sys.executable, "-u", str(ROOT / "scripts" / "research_campaign.py"),
         "--worker", "--once", "--batch-size", str(batch_size),
