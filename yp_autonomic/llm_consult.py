@@ -52,8 +52,9 @@ EXTRA_BODY = {"mechanism_extract": {"enable_thinking": False},
 MAX_PAYLOAD_CHARS = 50_000  # cost guard: sandbox takes full files; big targets stay human
 # 2026-12-13 user word (Goal #26 rival study): monthly cap raised 2M -> 10M; 1M/day stop unchanged
 MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "10000000"))
-# 2026-12-01 user word: the brain is THE drive — daily budget 1M tokens, halt loudly at the ceiling
-DAILY_TOKEN_CAP = int(os.environ.get("LLM_DAILY_TOKEN_CAP", "1000000"))
+# 2026-12-14 14:20 CST user word ("start it now why 08:00 CST???" -> "2M every day"):
+# daily budget raised 1M -> 2M tokens/day (monthly cap stays 10M). Halt loudly at the ceiling.
+DAILY_TOKEN_CAP = int(os.environ.get("LLM_DAILY_TOKEN_CAP", "2000000"))
 
 # Single auditable privacy choke point. Refuse, never silently redact.
 FORBIDDEN_MARKERS = (
