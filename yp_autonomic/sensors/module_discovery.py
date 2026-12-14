@@ -147,7 +147,7 @@ class ModuleDiscoverySensor(Sensor):
             import subprocess
             result = subprocess.run(
                 ["nm", "-g", str(dylib)],
-                capture_output=True, text=True, timeout=54
+                capture_output=True, text=True, timeout=40
             )
             symbols = set()
             for line in result.stdout.splitlines():
