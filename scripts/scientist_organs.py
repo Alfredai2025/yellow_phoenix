@@ -281,13 +281,19 @@ def query_rc_profile() -> dict:
 # ---------------- CGT Generalization Gate (held-out + noise shift + 1k stress) ----------------
 
 def _exact_gt(payload, queries) -> "np.ndarray":
+    """Vectorized exact L2 top-100 in chunks of 50 queries (BLAS sgemm, deterministic tie-break)."""
     import numpy as np
     nq = len(queries)
     gt = np.empty((nq, 100), dtype="<u4")
-    for i in range(nq):
-        d2 = ((payload - queries[i]) ** 2).sum(axis=1)
-        part = np.argpartition(d2, 100)[:100]
-        gt[i] = part[np.argsort(d2[part], kind="stable")].astype("<u4")
+    x = payload.astype(np.float32)
+    xn2 = (x ** 2).sum(axis=1)
+    for s in range(0, nq, 50):
+        qb = queries[s:s + 50].astype(np.float32)
+        d2 = np.maximum(0.0, xn2[None, :] + (qb ** 2).sum(axis=1)[:, None] - 2.0 * (qb @ x.T))
+        for j in range(len(qb)):
+            row = d2[j]
+            part = np.argpartition(row, 100)[:100]
+            gt[s + j] = part[np.argsort(row[part], kind="stable")].astype("<u4")
     return gt
 
 
