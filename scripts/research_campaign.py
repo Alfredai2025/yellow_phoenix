@@ -195,7 +195,7 @@ def note_infra_error(state: dict, err: str) -> bool:
 
 def campaign_usage(since_ts: str) -> dict:
     """Exact tokens from llm_consult's log since campaign start + conservative USD estimate."""
-    tokens = prompt_t = comp_t = 0
+    tokens = prompt_t = comp_t = local_tokens = 0
     usd = 0.0
     if lc.TOKEN_LOG.exists():
         for line in lc.TOKEN_LOG.read_text().splitlines():
@@ -205,6 +205,9 @@ def campaign_usage(since_ts: str) -> dict:
                 continue
             if r.get("ts", "") < since_ts:
                 continue
+            if r.get("provider", "cloud") == "local":
+                local_tokens += int(r.get("total_tokens", 0))
+                continue  # local tokens cost $0 and never count against cloud caps
             pt, ct = int(r.get("prompt_tokens", 0)), int(r.get("completion_tokens", 0))
             tin, tout = PRICE_PER_M.get(r.get("model", ""), DEFAULT_PRICE)
             tokens += int(r.get("total_tokens", 0))
@@ -212,6 +215,7 @@ def campaign_usage(since_ts: str) -> dict:
             comp_t += ct
             usd += (pt * tin + ct * tout) / 1_000_000.0
     return {"tokens": tokens, "prompt_tokens": prompt_t, "completion_tokens": comp_t,
+            "local_tokens": local_tokens, "local_tokens_today": lc._day_local_tokens(),
             "est_usd": round(usd, 4), "token_cap": CAMPAIGN_TOKEN_CAP,
             "usd_cap": CAMPAIGN_MAX_USD, "day_tokens_all_organisms": lc._day_tokens(),
             "daily_cap": lc.DAILY_TOKEN_CAP}
@@ -370,7 +374,8 @@ def write_campaign_report(state: dict, usage: dict):
         f"- **Tokens:** {usage['tokens']:,} / {usage['token_cap']:,} · "
         f"**Est. cost:** ${usage['est_usd']:.3f} / ${usage['usd_cap']:.2f} "
         f"(conservative list-price estimate; SiliconFlow console is ground truth)",
-        f"- **Organism daily usage (all organs):** {usage['day_tokens_all_organisms']:,} / {usage['daily_cap']:,}",
+        f"- **Organism daily CLOUD usage (all organs):** {usage['day_tokens_all_organisms']:,} / {usage['daily_cap']:,} · "
+        f"**Local tokens today ($0, uncapped):** {usage.get('local_tokens_today', 0):,}",
         "",
         "MEASURED basis: Xeon Silver 4216 VM, GloVe-200 calibration (200q, ef=5120, k=100, 1 thread, 3 alternating pairs, median QPS).",
         "PROMOTION: NONE — live `src/` and `target/release/glove_engine` are never modified.",
@@ -395,7 +400,7 @@ _PAUSED_BY_US = False
 CORE_CONTINUOUS_UNITS = (
     "yp-autopoiesis", "yp-brain", "yp-command", "yp-corpusfp",
     "yp-growth-loop", "yp-diagnosis-loop", "yp-study-loop",
-    "yp-feedwatch",  # ypnotify is a .timer — re-armed by the enabled-timer loop below
+    "yp-feedwatch", "yp-local-llm",  # ypnotify is a .timer — re-armed by the enabled-timer loop below
 )
 
 

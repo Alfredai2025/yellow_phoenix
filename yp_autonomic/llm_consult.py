@@ -157,40 +157,133 @@ def _privacy_gate(payload: str) -> str:
     return payload
 
 
-def _month_tokens() -> int:
+# ---- Local server LLM (llama.cpp Qwen2.5-Coder-7B on 127.0.0.1:8088; user word 2026-12-14) ----
+LOCAL_API_URL = os.environ.get("YP_LOCAL_LLM_URL", "http://127.0.0.1:8088/v1/chat/completions")
+LOCAL_HEALTH_URL = LOCAL_API_URL.replace("/v1/chat/completions", "/health")
+LOCAL_MODEL_NAME = "local/Qwen2.5-Coder-7B-Instruct-Q4_K_M"
+LOCAL_ENABLED = os.environ.get("YP_LOCAL_LLM", "1") == "1"
+LOCAL_FIRST_CLASSES = {"mechanism_extract", "gap_analysis", "ping", "scientist_plan", "rust_patch"}
+_LOCAL_MAX_OUT = {"ping": 8, "gap_analysis": 1500, "mechanism_extract": 2000, "scientist_plan": 1600, "rust_patch": 3000}
+_HEALTH_CACHE = {"ts": 0.0, "ok": False}
+
+
+def _sum_tokens(since_prefix: str, local: bool) -> int:
     if not TOKEN_LOG.exists():
         return 0
-    month = time.strftime("%Y-%m")
     total = 0
     for line in TOKEN_LOG.read_text().splitlines():
         try:
             rec = json.loads(line)
-            if rec.get("ts", "").startswith(month):
+            if not rec.get("ts", "").startswith(since_prefix):
+                continue
+            if (rec.get("provider", "cloud") == "local") == local:
                 total += int(rec.get("total_tokens", 0))
         except Exception:
             continue
     return total
+
+
+def _month_tokens() -> int:
+    """CLOUD tokens this month (local tokens never consume the cloud monthly cap)."""
+    return _sum_tokens(time.strftime("%Y-%m"), local=False)
 
 
 def _day_tokens() -> int:
-    today = time.strftime("%Y-%m-%d")
-    total = 0
-    if not TOKEN_LOG.exists():
-        return 0
-    for line in TOKEN_LOG.read_text().splitlines():
-        try:
-            rec = json.loads(line)
-            if rec.get("ts", "").startswith(today):
-                total += int(rec.get("total_tokens", 0))
-        except Exception:
-            continue
-    return total
+    """CLOUD tokens today (local tokens never consume the cloud daily cap)."""
+    return _sum_tokens(time.strftime("%Y-%m-%d"), local=False)
+
+
+def _day_local_tokens() -> int:
+    return _sum_tokens(time.strftime("%Y-%m-%d"), local=True)
+
+
+def _month_local_tokens() -> int:
+    return _sum_tokens(time.strftime("%Y-%m"), local=True)
+
+
+def _log_usage(prompt_class: str, model: str, provider: str, usage: dict, latency_s: float, escalated: bool = False):
+    rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "class": prompt_class,
+           "model": model, "provider": provider,
+           "prompt_tokens": int(usage.get("prompt_tokens", 0) or 0),
+           "completion_tokens": int(usage.get("completion_tokens", 0) or 0),
+           "total_tokens": int(usage.get("total_tokens", 0) or 0),
+           "latency_s": round(latency_s, 2)}
+    if escalated:
+        rec["escalated_to_cloud"] = True
+    TOKEN_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with TOKEN_LOG.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+def _local_healthy() -> bool:
+    now = time.monotonic()
+    if now - _HEALTH_CACHE["ts"] < 10.0:
+        return _HEALTH_CACHE["ok"]
+    try:
+        with urllib.request.urlopen(LOCAL_HEALTH_URL, timeout=1.5) as r:
+            ok = r.status == 200 and b'"ok"' in r.read()
+    except Exception:
+        ok = False
+    _HEALTH_CACHE.update({"ts": now, "ok": ok})
+    return ok
+
+
+def _local_output_usable(prompt_class: str, text: str) -> bool:
+    s = (text or "").strip()
+    if not s:
+        return False
+    if prompt_class == "ping":
+        return True
+    if prompt_class in ("mechanism_extract", "scientist_plan"):
+        return ("[" in s and "]" in s) or ("{" in s and "}" in s)
+    if prompt_class == "rust_patch":
+        if s.startswith("CANNOT_PORT"):
+            return False  # 7B gives up more easily than V4-Pro — escalate to cloud
+        return ("REPLACE_FN:" in s or "APPEND_CODE:" in s or "--- a/" in s)
+    return True
+
+
+def _try_local(prompt_class: str, payload: str):
+    """Returns usable local text, or None to escalate to cloud."""
+    t0 = time.monotonic()
+    max_out = _LOCAL_MAX_OUT.get(prompt_class, min(MAX_TOKENS[prompt_class], 2000))
+    body = json.dumps({
+        "model": LOCAL_MODEL_NAME,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPTS[prompt_class]},
+            {"role": "user", "content": payload},
+        ],
+        "max_tokens": max_out,
+        "temperature": 0.15,
+        "cache_prompt": True,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }).encode()
+    timeout_s = 300 if prompt_class in ("rust_patch", "mechanism_extract") else 220
+    try:
+        req = urllib.request.Request(LOCAL_API_URL, data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            data = json.loads(resp.read())
+        content = data["choices"][0]["message"]["content"]
+        usable = _local_output_usable(prompt_class, content)
+        _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", data.get("usage", {}),
+                   time.monotonic() - t0, escalated=not usable)
+        return content if usable else None
+    except Exception:
+        _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", {}, time.monotonic() - t0, escalated=True)
+        _HEALTH_CACHE["ok"] = False
+        return None
 
 
 def consult(prompt_class: str, payload: str) -> str:
     if prompt_class not in MODELS:
         raise ValueError(f"unknown prompt_class {prompt_class!r}; allowed: {sorted(MODELS)}")
     payload = _privacy_gate(payload)
+    # 1. Local-first for high-volume classes — works even when the cloud daily/monthly cap is hit!
+    if LOCAL_ENABLED and prompt_class in LOCAL_FIRST_CLASSES and _local_healthy():
+        local_text = _try_local(prompt_class, payload)
+        if local_text is not None:
+            return local_text
+    # 2. Cloud path (Judge/Reviewer always lands here; local misses/failures escalate here)
     day_used = _day_tokens()
     if day_used >= DAILY_TOKEN_CAP:
         raise SystemExit(
@@ -215,6 +308,7 @@ def consult(prompt_class: str, payload: str) -> str:
     }).encode()
     last_err = None
     for attempt in (1, 2, 3):
+        t0 = time.monotonic()
         try:
             req = urllib.request.Request(
                 API_URL, data=body,
@@ -222,15 +316,7 @@ def consult(prompt_class: str, payload: str) -> str:
                          "Authorization": "Bearer " + _load_key()})
             with urllib.request.urlopen(req, timeout=180) as resp:
                 data = json.loads(resp.read())
-            usage = data.get("usage", {})
-            rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "class": prompt_class,
-                   "model": MODELS[prompt_class],
-                   "prompt_tokens": usage.get("prompt_tokens", 0),
-                   "completion_tokens": usage.get("completion_tokens", 0),
-                   "total_tokens": usage.get("total_tokens", 0)}
-            TOKEN_LOG.parent.mkdir(parents=True, exist_ok=True)
-            with TOKEN_LOG.open("a") as f:
-                f.write(json.dumps(rec) + "\n")
+            _log_usage(prompt_class, MODELS[prompt_class], "cloud", data.get("usage", {}), time.monotonic() - t0)
             return data["choices"][0]["message"]["content"]
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError, json.JSONDecodeError) as e:
             last_err = e
