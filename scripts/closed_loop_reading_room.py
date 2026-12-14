@@ -53,7 +53,7 @@ for d in (SHELF, TEXTS, FINGERPRINTS):
 # Append-only. audit() is the ONLY writer. One JSON line per action.
 
 _AUDIT_ACTIONS = {
-    "RESOLVE", "FETCH", "SHELVE", "REFUSE_EXAM", "SKIP_PAYWALLED", "CONVERT",
+    "RESOLVE", "FETCH", "SHELVE", "REFUSE_EXAM", "SKIP_PAYWALLED", "SKIP_UNAVAILABLE", "CONVERT",
     "DELETE_PDF", "BREAKER_TRIP", "BREAKER_RESET", "KILL_SWITCH", "CAP_HIT",
     "ERROR", "ORPHAN_REMOVED", "IDEMPOTENT", "TEST", "SEED_GRAPH", "GRAPH_EXPORT", "FINGERPRINT", "PREDICTOR_EXPORT", "NEIGHBORS",
 }
@@ -263,12 +263,19 @@ def unshelve(pid: str) -> None:
     audit("TEST", pid=pid, note="removed cleanly")
 
 def stats() -> dict:
+    repairs = check_consistency()
     entries = _manifest_read()
+    pids = {safe_pid(r["pid"]) for r in entries}
+    txts = {p.stem for p in TEXTS.glob("*.txt")}
+    # 2026-12-14 fix: previously reported False whenever THIS call repaired an orphan,
+    # even though the shelf was consistent after the repair.
+    consistent = (len(entries) == len(pids)) and (pids == txts)
     return {
         "shelved": len(entries),
         "shelf_bytes": shelf_bytes(),
         "breaker": breaker_state(),
-        "consistency_ok": len(check_consistency()) == 0,
+        "consistency_ok": consistent,
+        "repairs_this_call": len(repairs),
         "kill_switch": kill_switch_active(),
     }
 
@@ -400,6 +407,12 @@ def fetch_pdf(url: str, pid: str = "") -> tuple:
                     return None, "cross-domain redirect"
                 current, redirects = loc, redirects + 1
                 continue
+            if e.code in (403, 404, 410):
+                # 2026-12-14 fix: a missing/paywalled paper is NOT a source outage.
+                # Previously five 404s in a row tripped the global breaker on Dec 8
+                # and silently paralyzed all autonomous paper intake.
+                audit("SKIP_UNAVAILABLE", pid=pid, reason=f"HTTP {e.code} for {url}")
+                return None, f"HTTP {e.code} unavailable"
             _record_failure(f"HTTP {e.code} for {url}")
             audit("ERROR", reason=f"HTTP {e.code}")
             return None, f"HTTP {e.code}"
@@ -499,7 +512,7 @@ def fetch_batch(items: list, limit: int = MAX_FETCHES_PER_RUN) -> dict:
     ok, reason = gate()
     if not ok:
         return {"refused": reason}
-    summary = {"attempted": 0, "shelved": 0, "paywalled": 0, "failed": 0, "cap_refused": 0}
+    summary = {"attempted": 0, "shelved": 0, "paywalled": 0, "unavailable": 0, "failed": 0, "cap_refused": 0}
     for it in items:
         if summary["attempted"] >= limit:
             audit("CAP_HIT", reason=f"run cap {limit}")
@@ -511,6 +524,8 @@ def fetch_batch(items: list, limit: int = MAX_FETCHES_PER_RUN) -> dict:
             summary["shelved"] += 1
         elif why == "paywalled":
             summary["paywalled"] += 1
+        elif str(why).startswith(("HTTP 403", "HTTP 404", "HTTP 410")):
+            summary["unavailable"] += 1
         else:
             summary["failed"] += 1
     summary["breaker"] = breaker_state().get("state")

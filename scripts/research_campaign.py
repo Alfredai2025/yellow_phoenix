@@ -441,6 +441,13 @@ def _wake_organism():
         time.sleep(0.5)
     try:
         subprocess.run(["systemctl", "start", "--no-block", *CORE_CONTINUOUS_UNITS], timeout=15)
+        # 2026-12-14 catch: master_switch.sh off stops yp-*.timer units, but `on` only starts
+        # .service units — leaving ALL 20 scheduled backstop timers dead! Re-arm enabled timers.
+        lt = subprocess.run(["systemctl", "list-unit-files", "yp-*.timer", "--state=enabled", "--no-legend"],
+                            capture_output=True, text=True, timeout=10)
+        timers = [ln.split()[0] for ln in (lt.stdout or "").splitlines() if ln.strip()]
+        if timers:
+            subprocess.run(["systemctl", "start", "--no-block", *timers], timeout=15)
     except Exception as e:
         print("[WAKE-WARN] core --no-block start:", e)
     try:

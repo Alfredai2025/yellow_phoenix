@@ -307,8 +307,9 @@ def iter_pdf_chunks():
             txt = txt[:m.start()]
         if len(txt) < 2000:
             continue
+        max_pdf_chunks = int(os.environ.get("YP_RIVAL_MAX_PDF_CHUNKS", "40"))
         for i, (s, e, chunk) in enumerate(_split_lines(txt, CHUNK_CHARS)):
-            if i >= 8:
+            if i >= max_pdf_chunks:  # 2026-12-14: full paper + appendix (was 8)
                 break
             cid = hashlib.sha1(f"pdf:{pdf.name}:{i}:{chunk[:200]}".encode()).hexdigest()[:16]
             ref = f"paper:{pdf.stem}:chunk{i+1}"

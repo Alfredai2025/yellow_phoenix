@@ -118,6 +118,14 @@ def _gated_get_json(url: str, pid: str = "", api: str = ""):
     try:
         with urllib.request.urlopen(req, timeout=rm.REQUEST_TIMEOUT) as resp:
             body = resp.read(MAX_API_BYTES + 1)
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 404, 410):
+            # Single missing/paywalled record is not an API outage (2026-12-14 fix)
+            rm.audit("SKIP_UNAVAILABLE", pid=pid or os.getpid(), reason=f"api {host} HTTP {e.code}")
+            return None, f"HTTP {e.code} unavailable"
+        rm._record_failure(f"api {host}: {e}")
+        rm.audit("ERROR", pid=os.getpid(), reason=f"api fetch {host}: {str(e)[:120]}")
+        return None, f"fetch error: {e}"
     except Exception as e:
         rm._record_failure(f"api {host}: {e}")
         rm.audit("ERROR", pid=os.getpid(), reason=f"api fetch {host}: {str(e)[:120]}")
