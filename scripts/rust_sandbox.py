@@ -71,46 +71,84 @@ def extract_diff(raw: str) -> str:
     return s[i:].strip() + "\n" if i >= 0 else ""
 
 
-_GENERIC_FN_NAMES = {"new", "main", "default", "fmt", "clone", "drop", "len", "is_empty",
-                     "from", "into", "get", "set", "run", "load", "save", "parse", "test"}
+_GENERIC_FN_NAMES = {
+    "new", "main", "default", "fmt", "clone", "drop", "len", "is_empty", "from", "into",
+    "get", "set", "run", "load", "save", "parse", "test", "with_capacity", "push", "pop",
+    "insert", "remove", "as_ref", "as_mut", "to_vec", "to_string", "into_iter", "iter",
+    "map", "collect", "unwrap", "expect", "ok_or", "read", "write", "flush", "lock",
+    "send", "recv", "spawn", "join", "start", "stop", "update", "clear", "reserve",
+    "extend", "truncate", "swap", "split", "chunks", "windows", "fill", "sort",
+    "first", "last", "peek", "copied", "cloned", "take", "skip", "rev", "min",
+    "max", "sum", "count", "next", "prev", "front", "back", "top",
+}
 
 
 def _caller_context(target_files: list, orig_files: dict, max_chars: int = 5500) -> str:
-    """Grep all OTHER crate files (src/, benches/, examples/) for calls to functions defined in
-    the target file(s), so the LLM never breaks sibling binaries like u2_bench / pq_micro (2026-12-14).
-    Pure-Python scan (~40 .rs files, <15ms), skips .bak files."""
-    fn_names = set()
+    """Grep all OTHER crate files for REAL calls to functions/types in the target file(s),
+    prioritizing src/bin/*.rs + src/lib.rs so sibling binaries (u2_bench, pq_micro) never break.
+    Filters out stdlib methods (Vec::with_capacity, .push(), etc.)."""
+    fn_names, type_names = set(), set()
     for code in orig_files.values():
         for m in re.finditer(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?fn\s+([A-Za-z0-9_]+)", code):
             name = m.group(1)
             if name not in _GENERIC_FN_NAMES and not name.startswith("test_"):
                 fn_names.add(name)
+        for m in re.finditer(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z0-9_]+)", code):
+            type_names.add(m.group(1))
+    for rel in target_files:
+        stem = Path(rel).stem
+        if stem not in ("mod", "lib", "main"):
+            type_names.add(stem)
     if not fn_names:
-        return "(no non-generic top-level functions in target files)"
-    call_re = re.compile(r"\b(" + "|".join(sorted(map(re.escape, fn_names), key=len, reverse=True)[:40]) + r")\s*(?:::\s*<[^>]+>)?\s*\(")
-    skip_dirs = {str((ROOT / f).resolve()) for f in target_files}
-    hits = []
+        return "(no non-generic functions in target files)"
+    names = sorted(fn_names, key=len, reverse=True)[:45]
+    call_re = re.compile(r"\b(" + "|".join(map(re.escape, names)) + r")\s*(?:::\s*<[^>]+>)?\s*\(")
+    prefix_re = re.compile(r"([A-Za-z0-9_]+)\s*(?:::\s*)?$")
+    skip_paths = {str((ROOT / f).resolve()) for f in target_files}
+    bin_hits, other_hits = [], []
     scan_roots = [ROOT / "src"]
     for extra in ("benches", "examples"):
         if (ROOT / extra).is_dir():
             scan_roots.append(ROOT / extra)
     for sroot in scan_roots:
         for p in sorted(sroot.rglob("*.rs")):
-            if ".bak" in p.name or str(p.resolve()) in skip_dirs:
+            if ".bak" in p.name or str(p.resolve()) in skip_paths:
                 continue
+            rel = str(p.relative_to(ROOT))
+            is_priority = rel.startswith("src/bin/") or rel in ("src/lib.rs", "src/main.rs")
             try:
                 for ln_no, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                     st = line.strip()
                     if st.startswith("//") or re.match(r"^(?:pub\s+)?(?:unsafe\s+)?fn\s", st):
                         continue
-                    if call_re.search(line):
-                        rel = p.relative_to(ROOT)
-                        hits.append(f"{rel}:{ln_no}: {st[:150]}")
-                        if sum(len(h) for h in hits) >= max_chars:
-                            return "\n".join(hits)
+                    matched = False
+                    for m in call_re.finditer(line):
+                        fname = m.group(1)
+                        before = line[:m.start()]
+                        pm = prefix_re.search(before)
+                        if before.rstrip().endswith("."):
+                            # Instance method call x.foo() — skip common method names
+                            if fname in _GENERIC_FN_NAMES or len(fname) < 7:
+                                continue
+                        elif pm and before.rstrip().endswith("::"):
+                            # Type::func() / module::func() — owner must be one of our types/modules
+                            owner = pm.group(1)
+                            if owner not in type_names and not owner.endswith(("Kernel", "Walker", "Graph", "Engine")):
+                                continue
+                        matched = True
+                        break
+                    if matched:
+                        entry = f"{rel}:{ln_no}: {st[:150]}"
+                        (bin_hits if is_priority else other_hits).append(entry)
             except Exception:
                 continue
-    return "\n".join(hits) if hits else "(no external callers found in src/, benches/, examples/)"
+    out, used = [], 0
+    for h in bin_hits + other_hits:
+        if used + len(h) + 1 > max_chars:
+            break
+        out.append(h)
+        used += len(h) + 1
+    return "\n".join(out) if out else "(no external callers found in src/, benches/, examples/)"
 
 
 def _top_level_blocks(orig: str):
