@@ -56,7 +56,7 @@ GEOMATH_LAWS = [
 ]
 
 _STOP = {"the", "and", "for", "with", "from", "that", "this", "into", "using", "use", "via",
-         "query", "search", "vector", "vectors", "distance", "graph", "index", "kernel", "rust"}
+         "are", "was", "were", "have", "has", "not", "all", "can", "will", "than", "then"}
 
 
 def sanitize_for_llm(text: str) -> str:
@@ -64,7 +64,7 @@ def sanitize_for_llm(text: str) -> str:
 
 
 def _tokens(text: str) -> list:
-    return [t for t in re.findall(r"[a-z0-9_]{3,}", str(text).lower()) if t not in _STOP]
+    return [t for t in re.findall(r"[a-z0-9]{3,}", str(text).lower().replace("_", " ")) if t not in _STOP]
 
 
 # ---------------- GEOMATH laws + graveyard pre-screen ----------------
@@ -259,13 +259,16 @@ def query_rc_profile() -> dict:
         gt = np.frombuffer(f.read(), dtype="<u4").reshape(-1, 100)
     with open(CALIB_DIR / "payload.f32", "rb") as f:
         x = np.frombuffer(f.read(), dtype="<f4").reshape(-1, 200)
+    # Vectorized BLAS matmul in chunks of 100 queries (~2s vs ~2min Python loop)
     rc = np.empty(len(q), dtype=np.float64)
-    for i in range(len(q)):
-        d2 = ((x - q[i]) ** 2).sum(axis=1)
-        d10 = math.sqrt(max(1e-12, float(np.partition(d2, 9)[9])))
-        # sample 20k corpus rows for mean distance (deterministic stride)
-        mean_d = math.sqrt(float(np.mean(d2[:: max(1, len(x) // 20000)])))
-        rc[i] = mean_d / d10
+    xn2 = (x.astype(np.float32) ** 2).sum(axis=1)
+    stride = max(1, len(x) // 20000)
+    for s in range(0, len(q), 100):
+        qb = q[s:s + 100].astype(np.float32)
+        d2 = np.maximum(0.0, xn2[None, :] + (qb ** 2).sum(axis=1)[:, None] - 2.0 * (qb @ x.T))
+        part = np.partition(d2, 9, axis=1)[:, 9]
+        mean_d = np.sqrt(np.mean(d2[:, ::stride], axis=1))
+        rc[s:s + len(qb)] = mean_d / np.sqrt(np.maximum(1e-12, part))
     t1, t2 = np.percentile(rc, [33.3, 66.7])
     prof = {"n_queries": int(len(q)), "rc_easy_max": round(float(t1), 4), "rc_hard_min": round(float(t2), 4),
             "easy_idx": [int(i) for i in np.where(rc <= t1)[0]],
