@@ -59,12 +59,19 @@ def _embed_128(text: str) -> list:
     return [x / norm if norm > 0 else 0.0 for x in vec]
 
 
+_ITQ_CACHE = {}
+
+
 def _sah_hash(text: str):
     """SAH era ITQ 512-bit hash via deterministic 384-d char-trigram projection (no MiniLM boot)."""
     try:
         import numpy as np
-        d = np.load(SAH_ITQ)
-        mean, proj = d["mean"], d.get("proj", d["W"] @ d["R"])
+        if "proj" not in _ITQ_CACHE:
+            with np.load(SAH_ITQ) as d:
+                proj = d["proj"] if "proj" in d else (d["W"] @ d["R"])
+                _ITQ_CACHE["mean"] = np.array(d["mean"], dtype=np.float64)
+                _ITQ_CACHE["proj"] = np.array(proj, dtype=np.float64)
+        mean, proj = _ITQ_CACHE["mean"], _ITQ_CACHE["proj"]
         vec = np.zeros(384, dtype=np.float64)
         t = text.lower()[:1000]
         for i in range(len(t) - 2):
@@ -123,14 +130,19 @@ def _sah_search(q_hash: bytes, k: int = 3) -> list:
     return out
 
 
+_DB_READY = {"ok": False}
+
+
 def _conn():
     CAMP.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(str(DB_PATH), timeout=5)
-    c.execute("""CREATE TABLE IF NOT EXISTS plan_embeddings (
-        id TEXT PRIMARY KEY, text_hash TEXT UNIQUE, card_name TEXT, lane TEXT, target_file TEXT,
-        content TEXT, embedding TEXT, sah_hash TEXT, plan_json TEXT,
-        validated INTEGER DEFAULT 0, verdict TEXT DEFAULT "", timestamp REAL, access_count INTEGER DEFAULT 0)""")
-    c.commit()
+    if not _DB_READY["ok"]:
+        c.execute("""CREATE TABLE IF NOT EXISTS plan_embeddings (
+            id TEXT PRIMARY KEY, text_hash TEXT UNIQUE, card_name TEXT, lane TEXT, target_file TEXT,
+            content TEXT, embedding TEXT, sah_hash TEXT, plan_json TEXT,
+            validated INTEGER DEFAULT 0, verdict TEXT DEFAULT "", timestamp REAL, access_count INTEGER DEFAULT 0)""")
+        c.commit()
+        _DB_READY["ok"] = True
     return c
 
 
