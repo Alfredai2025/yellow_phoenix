@@ -951,6 +951,9 @@ def main():
             hb.join(timeout=2)
         state["worker_pid"] = None
         state["last_heartbeat"] = time.time()
+        if not (ROOT / "MASTER_OFF").exists():
+            state["quiet_window_owner"] = None
+            state["quiet_window_started_at"] = None
         if not args.dry_run and state.get("rounds", 0) > 0 and state.get("status") != "breaker_tripped":
             state["next_batch_after"] = time.time() + CAMP_COOLDOWN_S
         if not args.dry_run:
