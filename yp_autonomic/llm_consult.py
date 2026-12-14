@@ -262,6 +262,10 @@ def _try_local(prompt_class: str, payload: str):
     """Returns usable local text, or None to escalate to cloud."""
     t0 = time.monotonic()
     max_out = _LOCAL_MAX_OUT.get(prompt_class, min(MAX_TOKENS[prompt_class], 2000))
+    if prompt_class == "scientist_plan" and os.environ.get("YP_LOCAL_MAX_PLAN"):
+        max_out = int(os.environ["YP_LOCAL_MAX_PLAN"])
+    elif prompt_class == "rust_patch" and os.environ.get("YP_LOCAL_MAX_PATCH"):
+        max_out = int(os.environ["YP_LOCAL_MAX_PATCH"])
     body_dict = {
         "model": LOCAL_MODEL_NAME,
         "messages": [
