@@ -243,6 +243,21 @@ def _local_output_usable(prompt_class: str, text: str) -> bool:
     return True
 
 
+def _blanket_observe(prompt_class: str, payload: str, provider: str, latency_s: float,
+                     ok: bool, escalated: bool = False):
+    """Living Nervous Blanket v0 (shadow mode, fail-safe, <1 ms; user vision 2026-12-14)."""
+    try:
+        import sys as _sys
+        from pathlib import Path as _Path
+        _bp = "/root/yp_mind_train"
+        if _bp not in _sys.path:
+            _sys.path.insert(0, _bp)
+        import blanket_v0
+        blanket_v0.observe(prompt_class, payload, provider, latency_s, ok, escalated)
+    except Exception:
+        pass
+
+
 def _try_local(prompt_class: str, payload: str):
     """Returns usable local text, or None to escalate to cloud."""
     t0 = time.monotonic()
@@ -270,11 +285,15 @@ def _try_local(prompt_class: str, payload: str):
             data = json.loads(resp.read())
         content = data["choices"][0]["message"]["content"]
         usable = _local_output_usable(prompt_class, content)
+        _lat = time.monotonic() - t0
         _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", data.get("usage", {}),
-                   time.monotonic() - t0, escalated=not usable)
+                   _lat, escalated=not usable)
+        _blanket_observe(prompt_class, payload, "local", _lat, usable, escalated=not usable)
         return content if usable else None
     except Exception:
-        _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", {}, time.monotonic() - t0, escalated=True)
+        _lat = time.monotonic() - t0
+        _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", {}, _lat, escalated=True)
+        _blanket_observe(prompt_class, payload, "local", _lat, False, escalated=True)
         _HEALTH_CACHE["ok"] = False
         return None
 
@@ -321,7 +340,9 @@ def consult(prompt_class: str, payload: str) -> str:
                          "Authorization": "Bearer " + _load_key()})
             with urllib.request.urlopen(req, timeout=180) as resp:
                 data = json.loads(resp.read())
-            _log_usage(prompt_class, MODELS[prompt_class], "cloud", data.get("usage", {}), time.monotonic() - t0)
+            _lat = time.monotonic() - t0
+            _log_usage(prompt_class, MODELS[prompt_class], "cloud", data.get("usage", {}), _lat)
+            _blanket_observe(prompt_class, payload, "cloud", _lat, True, escalated=False)
             return data["choices"][0]["message"]["content"]
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError, json.JSONDecodeError) as e:
             last_err = e
