@@ -17,6 +17,7 @@ logger = logging.getLogger("yp.autonomic.sensors.resource_pressure")
 BASE_DIR = Path(os.getenv("YP_BASE_DIR", "/Users/mac/yellow_phoenix"))
 SIDECAR_DIR = BASE_DIR / "sidecars"
 ACCUMULATOR_SIDECAR = SIDECAR_DIR / "resource_pressure_accumulator.json"
+BREACH_COUNTER_SIDECAR = SIDECAR_DIR / "resource_pressure_breach_counter.json"
 
 
 class ResourcePressureSensor(Sensor):
@@ -61,15 +62,7 @@ class ResourcePressureSensor(Sensor):
             return False
 
     def sense(self) -> List[Dict[str, Any]]:
-        # --- burst-vs-sustained accumulator gate ---
-        acc = 0.0
-        if ACCUMULATOR_SIDECAR.exists():
-            try:
-                data = json.loads(ACCUMULATOR_SIDECAR.read_text())
-                acc = float(data.get("accumulator", 0.0))
-            except Exception:
-                pass
-
+        # --- sustained-breach latch ---
         raw_findings = []
         raw_findings.extend(self._check_cpu())
         raw_findings.extend(self._check_memory())
@@ -77,23 +70,36 @@ class ResourcePressureSensor(Sensor):
         raw_findings.extend(self._check_process_rss())
 
         reading = 1.0 if raw_findings else 0.0
-        new_acc = acc * 0.7 + reading
+
+        breach_count = 0
+        if BREACH_COUNTER_SIDECAR.exists():
+            try:
+                data = json.loads(BREACH_COUNTER_SIDECAR.read_text())
+                breach_count = int(data.get("breach_count", 0))
+            except Exception:
+                pass
+
+        if reading == 1.0:
+            breach_count += 1
+        else:
+            breach_count = 0
+
         try:
-            ACCUMULATOR_SIDECAR.parent.mkdir(parents=True, exist_ok=True)
-            ACCUMULATOR_SIDECAR.write_text(json.dumps({"accumulator": new_acc}))
+            BREACH_COUNTER_SIDECAR.parent.mkdir(parents=True, exist_ok=True)
+            BREACH_COUNTER_SIDECAR.write_text(json.dumps({"breach_count": breach_count}))
         except Exception:
             pass
 
-        if new_acc < 2.0:
-            logger.info(f"Pressure not sustained (accumulator={new_acc:.2f}), suppressing findings.")
+        if breach_count < 3:
+            logger.info(f"Pressure breach pending: {breach_count}/3 consecutive runs")
             return [{
                 "severity": "OK",
                 "category": "resource",
-                "type": "pressure_accumulator_ok",
-                "message": f"Pressure detected but not sustained (accumulator={new_acc:.2f})",
-                "target": "accumulator",
+                "type": "pressure_latch_pending",
+                "message": f"Pressure detected but not sustained (breach_count={breach_count}/3)",
+                "target": "latch",
                 "auto_fixable": False,
-                "accumulator": round(new_acc, 2),
+                "breach_count": breach_count,
             }]
 
         # --- sustained breach: apply sibling-consensus gate ---
