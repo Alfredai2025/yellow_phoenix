@@ -91,11 +91,6 @@ class SystemHygieneSensor(Sensor):
                 f["status"] = "new"
                 new_findings.append(f)
 
-        # Forget findings that disappeared so they can be re-emitted later
-        for h in list(self._ledger.keys()):
-            if h not in seen_hashes:
-                del self._ledger[h]
-
         self._save_ledger()
         return new_findings
 

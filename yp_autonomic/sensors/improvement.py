@@ -33,6 +33,7 @@ class ImprovementSensor(Sensor):
         findings.extend(self._check_threshold_drift())
         findings.extend(self._check_benchmark_regression())
         findings.extend(self._cross_method_hint())
+        findings.extend(self._frontier_mismatch())
         return findings
 
     def _check_cascade_misses(self) -> List[Dict]:
@@ -198,6 +199,82 @@ class ImprovementSensor(Sensor):
             })
         except Exception as e:
             logger.debug(f"Cross-method hint failed: {e}")
+        return findings
+
+    def _frontier_mismatch(self) -> List[Dict]:
+        findings = []
+        topic_file = BASE_DIR / "data" / "topic_tallies.json"
+        method_file = BASE_DIR / "data" / "reading_room_methods.json"
+        if not topic_file.exists() or not method_file.exists():
+            return findings
+        try:
+            import json
+            topic_data = json.loads(topic_file.read_text())
+            method_data = json.loads(method_file.read_text())
+
+            # Extract topics with confidence
+            topics = {}
+            if isinstance(topic_data, dict):
+                raw_topics = topic_data.get("topics", topic_data)
+                if isinstance(raw_topics, dict):
+                    for name, info in raw_topics.items():
+                        if isinstance(info, dict) and "confidence" in info:
+                            try:
+                                topics[name] = float(info["confidence"])
+                            except (TypeError, ValueError):
+                                continue
+                elif isinstance(raw_topics, list):
+                    for item in raw_topics:
+                        if isinstance(item, dict) and "name" in item and "confidence" in item:
+                            try:
+                                topics[item["name"]] = float(item["confidence"])
+                            except (TypeError, ValueError):
+                                continue
+            if not topics:
+                return findings
+
+            # Extract method shares
+            methods = {}
+            if isinstance(method_data, dict):
+                raw_methods = method_data.get("methods", method_data)
+                if isinstance(raw_methods, dict):
+                    for name, share in raw_methods.items():
+                        try:
+                            methods[name] = float(share)
+                        except (TypeError, ValueError):
+                            continue
+                elif isinstance(raw_methods, list):
+                    for item in raw_methods:
+                        if isinstance(item, dict) and "name" in item and "share" in item:
+                            try:
+                                methods[item["name"]] = float(item["share"])
+                            except (TypeError, ValueError):
+                                continue
+            if not methods:
+                return findings
+
+            top_gap = min(topics, key=topics.get)
+            method = max(methods, key=methods.get)
+            confidence = topics[top_gap]
+            share = methods[method]
+            if confidence <= 0:
+                ratio = float("inf")
+            else:
+                ratio = share / confidence
+
+            logger.info(f"improvement: frontier_mismatch={ratio:.4f} top_gap={top_gap}")
+            findings.append({
+                "severity": "LOW",
+                "category": "improvement",
+                "type": "frontier_mismatch",
+                "message": f"frontier mismatch ratio {ratio:.4f} for {top_gap}",
+                "target": "reading_room",
+                "auto_fixable": False,
+                "ratio": round(ratio, 4) if ratio != float("inf") else None,
+                "top_gap": top_gap,
+            })
+        except Exception as e:
+            logger.debug(f"Frontier mismatch check failed: {e}")
         return findings
 
 
