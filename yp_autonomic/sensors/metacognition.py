@@ -17,6 +17,8 @@ logger = logging.getLogger("yp.autonomic.sensors.metacognition")
 BASE = Path(__file__).resolve().parent.parent.parent
 STATE = BASE / "data" / "thought_loop_state.json"
 TOKENS = BASE / "logs" / "llm_consult_tokens.jsonl"
+SCORES = BASE / "data" / "sensor_scores.jsonl"
+TRUST = BASE / "data" / "sensor_trust.json"
 RUT_CYCLES = 8          # same idea skipped this many cycles = a rut
 DAILY_BUDGET = 1_000_000
 
@@ -27,11 +29,49 @@ class MetacognitionSensor(Sensor):
     def __init__(self):
         self._last = 0.0
 
+    def _distrust(self) -> int:
+        """Zero trust for sensors with a perfect false-positive record over >=100 runs."""
+        try:
+            lines = SCORES.read_text().splitlines()
+        except Exception:
+            return 0
+
+        distrust = {}
+        for line in lines:
+            try:
+                r = json.loads(line)
+                sensor = r.get("sensor") or r.get("name")
+                fp = int(r.get("fp", 0))
+                runs = int(r.get("runs", 0))
+                if sensor and runs >= 100 and fp == runs:
+                    distrust[sensor] = runs
+            except Exception:
+                continue
+
+        if not distrust:
+            return 0
+
+        try:
+            trust = json.loads(TRUST.read_text()) if TRUST.exists() else {}
+        except Exception:
+            return 0
+
+        for sensor, runs in distrust.items():
+            trust[sensor] = 0
+            logger.info("metacognition: distrust %s (fp=100%%, n=%d)", sensor, runs)
+
+        try:
+            TRUST.write_text(json.dumps(trust, indent=2))
+        except Exception:
+            pass
+        return 0
+
     def sense(self) -> List[Dict]:
         now = time.time()
         if now - self._last < 300:  # every 5 min is plenty for meta-awareness
             return []
         self._last = now
+        self._distrust()
         out = []
 
         # 1. idea-rut detection from the thought-loop state
