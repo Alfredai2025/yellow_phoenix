@@ -195,6 +195,9 @@ class ModuleDiscoverySensor(Sensor):
             src = py_file.read_text(encoding="utf-8", errors="replace")
             symbols += _re.findall(r"(?m)^class\s+([A-Za-z0-9_]+)", src)
             symbols += _re.findall(r"(?m)^def\s+([a-z][A-Za-z0-9_]*)", src)
+        scripts_dir = self.project_root / "scripts"
+        if scripts_dir.is_dir():
+            checks.extend(sorted(scripts_dir.glob("*.py")))
         for path in checks:
             if not path.exists():
                 continue
