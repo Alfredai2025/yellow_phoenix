@@ -41,7 +41,7 @@ class WiringHealthSensor(Sensor):
         self.failure_counts: Dict[str, int] = {}
         self.states: Dict[str, str] = {}  # HEALTHY, DEGRADED, DEAD, UNKNOWN
         self.manifest = self._load_manifest()
-        self._logged_unknown = set()  # track reasons logged once per run
+        self._unknown_logged = False  # log only the first unknown reason per run
 
     def _load_manifest(self):
         try:
@@ -103,10 +103,10 @@ class WiringHealthSensor(Sensor):
                     unknown_reason = f"Module import failed: {comp.get('module', 'yp_bridge')} ({e})"
 
             if unknown:
-                # Log reason once per run
-                if unknown_reason not in self._logged_unknown:
+                # Log only the first unknown reason per run (early-exit dedup)
+                if not self._unknown_logged:
                     logger.info(f"Bridge {name} health unknown: {unknown_reason}")
-                    self._logged_unknown.add(unknown_reason)
+                    self._unknown_logged = True
                 self.states[name] = "UNKNOWN"
                 findings.append({
                     "severity": "INFO",

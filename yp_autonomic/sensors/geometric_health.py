@@ -19,8 +19,13 @@ BASE_DIR = Path(os.getenv("YP_BASE_DIR", "/Users/mac/yellow_phoenix"))
 
 def _dormant_mesh_verdict(lib: ctypes.CDLL) -> int:
     """Return 0 if mesh-health FFI symbols are absent, logging soft-unknown."""
-    if not hasattr(lib, "yp_health_snapshot") and not hasattr(lib, "yp_free_health_snapshot"):
-        logger.info("geometric_health: soft-unknown (mesh FFI dormant)")
+    symbols = 0
+    if hasattr(lib, "yp_health_snapshot"):
+        symbols += 1
+    if hasattr(lib, "yp_free_health_snapshot"):
+        symbols += 1
+    if symbols == 0:
+        logger.info("geometric_health: dormant (FFI not built, 0/2 symbols)")
         return 0
     return 1
 
