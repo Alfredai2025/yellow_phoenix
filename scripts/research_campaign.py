@@ -574,7 +574,6 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
             save_state(state)
             print(f"[DRAFT-SKIP] {card['name']}: {why[:140]}", flush=True)
         else:
-            drafted.append((card, files, plan))
             # 2026-12-16 council-gate: Reviewer #2 audits the exact patch BEFORE spending quiet-window time.
             try:
                 import difflib as _dl
@@ -592,6 +591,7 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 print(f"[PRE-BENCH-ACCEPT] {card['name']}", flush=True)
             except Exception as _pe:
                 print(f"[PRE-BENCH-AUDIT-WARN] {card['name']}: {_pe!r} (fail-soft)", flush=True)
+            drafted.append((card, files, plan))
             print(f"[DRAFTED] {card['name']} ({spent} tokens)", flush=True)
 
     to_bench = [(c, f, p) for c, f, p in drafted if f is not None]
