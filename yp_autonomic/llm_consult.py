@@ -302,14 +302,68 @@ def _try_local(prompt_class: str, payload: str):
         return None
 
 
+
+def _vam_plan_wrap(prompt_class: str, payload: str):
+    """Opt-in (YP_VAM_WRAP=1) Verified Associative Memory hook for scientist_plan.
+
+    Returns (cached_content_or_None, record_fn). Fail-soft: any error disables VAM for this call.
+    Shortcut requires near-exact verified exemplar (top_exemplar_score >= 0.98) + verify_plan pass.
+    """
+    if os.environ.get("YP_VAM_WRAP", "0") != "1" or prompt_class != "scientist_plan":
+        return None, lambda _content: None
+    try:
+        import sys as _sys
+        from pathlib import Path as _Path
+        hlns = _Path("/root/yp_mind_train/hlns")
+        if str(hlns) not in _sys.path:
+            _sys.path.insert(0, str(hlns))
+        from yp_columns import LivingMesh, text_vector, EXTERNAL_SCHEMA
+        from living_wrap import verify_plan
+        mesh_path = hlns / "mesh_state" / "server_plans.ypc"
+        mesh = LivingMesh.load(mesh_path) if mesh_path.exists() else LivingMesh(base=64)
+        st = mesh.stats()
+        cols = {c["name"]: c["id"] for c in st.get("columns", [])}
+        cid = cols.get("scientist_plans")
+        if cid is None:
+            cid = mesh.add_column("scientist_plans", "planning",
+                                  centroid_text="scientist plan strict 9 key JSON lane target_files primary_ef rust ann vector search")
+        vec = text_vector(payload[:1200])
+        dec = mesh.route(payload[:1200], energy=0.85, vec=vec, target_col=cid)
+        exs = dec.get("exemplars") or []
+        if dec.get("shortcut_allowed") and exs and dec.get("top_exemplar_score", 0.0) >= 0.98:
+            cand = exs[0].get("payload", "")
+            ok, _, _ = verify_plan(cand)
+            if ok:
+                return cand, lambda _content: None
+
+        def _record(content: str):
+            try:
+                ok, _, _ = verify_plan(content)
+                if ok:
+                    mesh.record_outcome(cid, payload[:1200], content, "SCHEMA_9KEY_VERIFIED",
+                                        True, EXTERNAL_SCHEMA, vec=vec)
+                    mesh_path.parent.mkdir(parents=True, exist_ok=True)
+                    if not mesh.save(mesh_path):
+                        pass
+            except Exception:
+                pass
+        return None, _record
+    except Exception:
+        return None, lambda _content: None
+
 def consult(prompt_class: str, payload: str) -> str:
     if prompt_class not in MODELS:
         raise ValueError(f"unknown prompt_class {prompt_class!r}; allowed: {sorted(MODELS)}")
     payload = _privacy_gate(payload)
+    _vam_cached, _vam_record = _vam_plan_wrap(prompt_class, payload)
+    if _vam_cached is not None:
+        _log_usage(prompt_class, "vam/yp-columns-reflex", "local", {}, 0.0, escalated=False)
+        return _vam_cached
     # 1. Local-first for high-volume classes — works even when the cloud daily/monthly cap is hit!
     if LOCAL_ENABLED and prompt_class in LOCAL_FIRST_CLASSES and _local_healthy():
         local_text = _try_local(prompt_class, payload)
         if local_text is not None:
+            _vam_record(local_text)
             return local_text
     # 2. Cloud path (Judge/Reviewer always lands here; local misses/failures escalate here)
     day_used = _day_tokens()
@@ -347,7 +401,9 @@ def consult(prompt_class: str, payload: str) -> str:
             _lat = time.monotonic() - t0
             _log_usage(prompt_class, MODELS[prompt_class], "cloud", data.get("usage", {}), _lat)
             _blanket_observe(prompt_class, payload, "cloud", _lat, True, escalated=False)
-            return data["choices"][0]["message"]["content"]
+            _content = data["choices"][0]["message"]["content"]
+            _vam_record(_content)
+            return _content
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError, json.JSONDecodeError) as e:
             last_err = e
             if attempt < 3:

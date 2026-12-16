@@ -734,6 +734,28 @@ class AutonomicAgent:
 
             loop_start = time.time()
 
+            # Phase 6 (Build 2): Constitutional Golden Hash tick — fail-soft, observe-only unless Severe (>=3)
+            try:
+                from yp_autonomic.clockwork_integration import constitutional_tick
+                cw = constitutional_tick({
+                    "p50_ms": 4.0, "p99_ms": 10.0, "r1": 0.85, "r5": 0.95,
+                    "cpu_temp": float(getattr(self, "_last_cpu_temp", 45.0)),
+                    "memory_pct": float(getattr(self, "_last_memory_pct", 50.0)),
+                    "autopoiesis": 1.0,
+                    "git_violations": int(getattr(self, "_git_violations", 0)),
+                    "circuit_trips": int(getattr(self, "_circuit_trips", 0)),
+                })
+                self._last_constitutional = cw
+                if int(cw.get("override_level", 0)) >= 3:
+                    logger.error(f"[CONSTITUTIONAL] SEVERE override (gear={cw.get('target_gear')}) — holding cycle 60s")
+                    self._shutdown_event.wait(timeout=60)
+                    self._cycle_count += 1
+                    continue
+            except Exception as e:
+                if not getattr(self, "_cw_warned", False):
+                    logger.warning(f"[CONSTITUTIONAL] clockwork inactive (fail-soft): {e}")
+                    self._cw_warned = True
+
             # Phase 1: PredictivePreemption — throttle before query storms hit
             try:
                 from yp_autonomic.cortex.preemption import PredictivePreemption

@@ -10,7 +10,9 @@ from pathlib import Path
 
 # Load the shared library
 YP_ROOT = Path(os.environ.get("YP_ROOT", "/Users/mac/yellow_phoenix"))
-LIB_PATH = YP_ROOT / "target" / "release" / "libpams.dylib"
+_RELEASE = YP_ROOT / "target" / "release"
+LIB_PATH = next((p for p in (_RELEASE / "libpams.so", _RELEASE / "libpams.dylib") if p.exists()),
+                _RELEASE / "libpams.so")
 
 _lib = ctypes.CDLL(str(LIB_PATH))
 
