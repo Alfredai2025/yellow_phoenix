@@ -27,35 +27,48 @@ class DatabaseHealthSensor(Sensor):
         ]
         self._unknown_logged = False
 
+    def _unknown_finding(self) -> Dict[str, Any]:
+        """Return the neutral 'unknown' finding used when score is uncomputable."""
+        return {
+            "severity": "INFO",
+            "category": "database",
+            "type": "health_unknown",
+            "message": "No database health findings generated; score uncomputable",
+            "target": "all",
+            "auto_fixable": False,
+        }
+
+    def _log_unknown_once(self, reason: str) -> None:
+        """Log the reason for an unknown score once per process run."""
+        if not self._unknown_logged:
+            logger.info("database_health: emitting unknown status (reason: %s)", reason)
+            self._unknown_logged = True
+
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
         alias_resolved = False
-        for db_path in self._db_paths:
-            if not db_path.exists():
-                alias = self._resolve_alias(db_path)
-                if alias is not None:
-                    logger.info("database_health: alias=%s", alias)
-                    db_path = alias
-                    alias_resolved = True
-                else:
-                    continue
-            findings.extend(self._check_integrity(db_path))
-            findings.extend(self._check_wal_size(db_path))
-            findings.extend(self._check_db_size(db_path))
-            if db_path.name == "yp_autonomic.db":
-                findings.extend(self._check_schema(db_path))
+        try:
+            for db_path in self._db_paths:
+                if not db_path.exists():
+                    alias = self._resolve_alias(db_path)
+                    if alias is not None:
+                        logger.info("database_health: alias=%s", alias)
+                        db_path = alias
+                        alias_resolved = True
+                    else:
+                        continue
+                findings.extend(self._check_integrity(db_path))
+                findings.extend(self._check_wal_size(db_path))
+                findings.extend(self._check_db_size(db_path))
+                if db_path.name == "yp_autonomic.db":
+                    findings.extend(self._check_schema(db_path))
+        except Exception as e:
+            self._log_unknown_once(f"exception during sense: {e}")
+            return [self._unknown_finding()]
+
         if not findings and not alias_resolved:
-            if not self._unknown_logged:
-                logger.info("database_health: no findings generated, emitting unknown status (reason: no databases found or all checks skipped)")
-                self._unknown_logged = True
-            findings.append({
-                "severity": "INFO",
-                "category": "database",
-                "type": "health_unknown",
-                "message": "No database health findings generated; score uncomputable",
-                "target": "all",
-                "auto_fixable": False,
-            })
+            self._log_unknown_once("no databases found or all checks skipped")
+            findings.append(self._unknown_finding())
         return findings
 
     def _resolve_alias(self, db_path: Path) -> Path | None:
