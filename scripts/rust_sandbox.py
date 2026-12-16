@@ -453,7 +453,7 @@ def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
         f"Mechanism goal: {card.get('name')} — {str(card.get('mechanism', ''))[:350]}\n"
         f"COMPILER DIAGNOSTICS (tail):\n{err[-3500:]}\n\n"
         f"=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n{caller_ctx}\n\n{excerpts}\n\n"
-        (f"Output ONLY `REPLACE_FN: <existing_fn_name>` and/or `APPEND_CODE:` blocks (```rust fences). "
+        + (f"Output ONLY `REPLACE_FN: <existing_fn_name>` and/or `APPEND_CODE:` blocks (```rust fences). "
          f"UNIFIED DIFFS ARE FORBIDDEN on this large file. Valid REPLACE_FN targets: "
          f"{', '.join(n for rel in files for n in _existing_fn_names((ROOT / rel).read_text(encoding='utf-8') if (ROOT / rel).exists() else ''))}. "
          f"Put any NEW helper fns in APPEND_CODE. "
