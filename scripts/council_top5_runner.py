@@ -95,6 +95,9 @@ def run():
         "breaker_tripped": False, "breaker_until": 0,
         "quiet_window_owner": "camp-worker",
     })
+    state.setdefault("tested_cards", [])
+    state.setdefault("graveyard_skips", 0)
+    state.setdefault("tested_count", 0)
     rc.save_state(state)
     bandit = rc.load_bandit()
     args = SimpleNamespace(dry_run=False, ef=5120, nq=200)
