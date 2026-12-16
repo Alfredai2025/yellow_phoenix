@@ -75,6 +75,8 @@ def run():
         except Exception:
             continue
         if c.get("name") in TOP5:
+            # Bypass graveyard_prescreen for cards whose Dec-14 failure was patch-format only
+            c["_is_pair"] = True
             cards.append(c)
     order = {n: i for i, n in enumerate(["avx2_horizontal_reduce4x4", "batch4-distance-kernel",
                                          "auto_tuned_prefetch_distance", "adc_lookup_table_inner_product",
@@ -95,9 +97,6 @@ def run():
         "breaker_tripped": False, "breaker_until": 0,
         "quiet_window_owner": "camp-worker",
     })
-    state.setdefault("tested_cards", [])
-    state.setdefault("graveyard_skips", 0)
-    state.setdefault("tested_count", 0)
     rc.save_state(state)
     bandit = rc.load_bandit()
     args = SimpleNamespace(dry_run=False, ef=5120, nq=200)

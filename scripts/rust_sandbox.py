@@ -262,6 +262,21 @@ def _splice_fn_blocks(orig_code: str, blocks: list):
     return code, "ok"
 
 
+
+def _existing_fn_names(orig: str, limit: int = 90) -> list:
+    """Exact function names in a Rust file (top-level + impl blocks) for REPLACE_FN targeting."""
+    names = []
+    for m in re.finditer(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)", orig):
+        n = m.group(1)
+        if n not in names:
+            names.append(n)
+    return names[:limit]
+
+
+def _is_large_target(orig_files: dict) -> bool:
+    return any(code.count("\n") > 400 for code in orig_files.values())
+
+
 def _extract_fn_blocks(raw: str) -> list:
     """Parse `REPLACE_FN: <name>` / `APPEND_CODE:` blocks from LLM output."""
     blocks = []
@@ -275,9 +290,11 @@ def _extract_fn_blocks(raw: str) -> list:
     return blocks
 
 
-def _apply_candidate_edit(orig_files: dict, raw: str):
-    """Accept EITHER function-level REPLACE_FN/APPEND_CODE blocks OR a unified diff."""
+def _apply_candidate_edit(orig_files: dict, raw: str, fn_only: bool = False):
+    """Accept EITHER function-level REPLACE_FN/APPEND_CODE blocks OR a unified diff (diffs refused if fn_only)."""
     blocks = _extract_fn_blocks(raw)
+    if not blocks and (fn_only or _is_large_target(orig_files)):
+        return None, "large-file guard: unified diffs are forbidden on >400-line Rust files; output REPLACE_FN/APPEND_CODE blocks only"
     if blocks:
         # Group blocks by target file (single-file REPLACE_FN applies to the primary target;
         # `REPLACE_FN: <file>:<fn>` or APPEND_CODE: <file> supports multi-file)
@@ -362,12 +379,27 @@ def draft_patch(card: dict, plan: dict = None):
             "custom_test_required": plan.get("custom_test"),
             "invariants": plan.get("invariants"),
         }
-    rules = (
-        f"\n\nPATCH RULES (two accepted formats):\n"
-        f"FORMAT 1 (PREFERRED for existing functions): output one or more blocks:\n"
-        f"REPLACE_FN: <exact_fn_name>\n```rust\n<COMPLETE new function, from attrs/pub/unsafe fn ... to closing brace>\n```\n"
-        f"APPEND_CODE:\n```rust\n<new helper fns / structs / #[cfg(test)] mod tests with your required custom #[test]>\n```\n"
-        f"FORMAT 2 (for multi-file edits): a unified diff (--- a/<path> / +++ b/<path>) with 3 lines of EXACT VERBATIM context.\n"
+    large = _is_large_target(orig_files)
+    fn_list = "\n".join(f"  {rel}: " + ", ".join(_existing_fn_names(orig_files[rel])) for rel in targets)
+    if large:
+        rules = (
+            f"\n\nPATCH RULES (STRICT — LARGE FILE >400 LINES: UNIFIED DIFFS ARE FORBIDDEN):\n"
+            f"Output ONLY one or more of these exact block headers (NO prose, NO ---/+++ /@@ diffs):\n"
+            f"REPLACE_FN: <exact_existing_fn_name>\n```rust\n<COMPLETE replacement function, from attrs/pub/unsafe fn ... to closing brace>\n```\n"
+            f"APPEND_CODE:\n```rust\n<NEW helper fns / new kernels / structs / #[cfg(test)] mod tests with your required custom #[test]>\n```\n"
+            f"CRITICAL: Use REPLACE_FN ONLY for names in EXISTING FUNCTIONS below. To ADD any NEW function (even a helper), "
+            f"you MUST put it inside APPEND_CODE — never REPLACE_FN a new name (it fails with 'target not found').\n"
+            f"EXISTING FUNCTIONS (the ONLY valid REPLACE_FN targets):\n{fn_list}\n"
+        )
+    else:
+        rules = (
+            f"\n\nPATCH RULES (two accepted formats):\n"
+            f"FORMAT 1 (PREFERRED for existing functions): output one or more blocks:\n"
+            f"REPLACE_FN: <exact_fn_name>\n```rust\n<COMPLETE new function, from attrs/pub/unsafe fn ... to closing brace>\n```\n"
+            f"APPEND_CODE:\n```rust\n<new helper fns / structs / #[cfg(test)] mod tests with your required custom #[test]>\n```\n"
+            f"FORMAT 2 (for multi-file edits): a unified diff (--- a/<path> / +++ b/<path>) with 3 lines of EXACT VERBATIM context.\n"
+        )
+    rules += (
         f"Keep changes SMALL (<140 changed lines total). NEVER include [LINES ...] markers. "
         f"SIMD `unsafe` (std::arch/core::arch intrinsics, aligned loads/alloc) and `macro_rules!` ARE allowed; "
         f"std::process/fs/net/env, extern \"C\", asm!, libc, include_*! are FORBIDDEN. "
@@ -377,19 +409,25 @@ def draft_patch(card: dict, plan: dict = None):
         f"If a needed function is NOT shown above, output exactly: NEED_CONTEXT: <exact_function_name>."
     )
     caller_ctx = _caller_context(targets, orig_files)
-    raw, need_fn = "", ""
+    raw, need_fn, fmt_retry = "", "", False
     per_budget = max(16_000, 40_000 // len(targets))
-    for attempt in range(2):
+    for attempt in range(3):
         excerpts = "\n\n".join(
             f"=== TARGET FILE: {rel} ===\n" + _excerpt_for_card(orig_files[rel], card, budget=per_budget, extra_fn=need_fn)
             for rel in targets)
         payload = ("MECHANISM CARD + EXPERIMENT PLAN:\n" + json.dumps(brief, ensure_ascii=False)
                    + rules + "\n\n=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n"
                    + caller_ctx + "\n\n" + excerpts)
+        if fmt_retry:
+            payload += ("\n\nFORMAT ERROR IN YOUR PREVIOUS ANSWER: unified diffs / prose are REJECTED on this large file. "
+                        "Re-output the SAME fix using ONLY `REPLACE_FN: <existing_fn>` and/or `APPEND_CODE:` blocks with ```rust fences.")
         raw = _consult("rust_patch", payload)
         need = re.match(r"\s*NEED_CONTEXT:\s*([A-Za-z0-9_]+)", raw)
         if need and attempt == 0:
             need_fn = need.group(1)
+            continue
+        if large and not _extract_fn_blocks(raw) and not raw.strip().startswith("CANNOT_PORT") and not fmt_retry:
+            fmt_retry = True
             continue
         break
     if raw.strip().startswith("CANNOT_PORT"):
@@ -415,9 +453,15 @@ def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
         f"Mechanism goal: {card.get('name')} — {str(card.get('mechanism', ''))[:350]}\n"
         f"COMPILER DIAGNOSTICS (tail):\n{err[-3500:]}\n\n"
         f"=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n{caller_ctx}\n\n{excerpts}\n\n"
-        f"Output EITHER `REPLACE_FN: <fn_name>` + ```rust <complete new function> ``` blocks "
-        f"(PREFERRED — brace-matched, no line drift) OR a unified diff (--- a/<path> / +++ b/<path>) "
-        f"with 3 lines of EXACT VERBATIM context. Keep it SMALL (<120 lines). "
+        (f"Output ONLY `REPLACE_FN: <existing_fn_name>` and/or `APPEND_CODE:` blocks (```rust fences). "
+         f"UNIFIED DIFFS ARE FORBIDDEN on this large file. Valid REPLACE_FN targets: "
+         f"{', '.join(n for rel in files for n in _existing_fn_names((ROOT / rel).read_text(encoding='utf-8') if (ROOT / rel).exists() else ''))}. "
+         f"Put any NEW helper fns in APPEND_CODE. "
+         if _is_large_target(files) else
+         f"Output EITHER `REPLACE_FN: <fn_name>` + ```rust <complete new function> ``` blocks "
+         f"(PREFERRED — brace-matched, no line drift) OR a unified diff (--- a/<path> / +++ b/<path>) "
+         f"with 3 lines of EXACT VERBATIM context. ") +
+        f"Keep it SMALL (<120 lines). "
         f"Preserve ALL #[test] functions (including the new custom test) and sibling-binary signatures. "
         f"No std::process/fs/net/env, extern \"C\", asm!, libc."
     )
@@ -429,6 +473,8 @@ def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
 
 def _apply_fix_raw(orig_files: dict, current_files: dict, raw: str):
     blocks = _extract_fn_blocks(raw)
+    if not blocks and _is_large_target(orig_files):
+        return None, "large-file guard: fix must use REPLACE_FN/APPEND_CODE blocks, not a unified diff"
     if blocks:
         default_rel = next(iter(current_files))
         by_file = {rel: [] for rel in current_files}
