@@ -124,12 +124,17 @@ def review_experiment(card: dict, plan: dict, patch_text: str, res: dict) -> dic
         "unified_diff": patch_text[:8000],
     }
     payload = (
-        "You are REVIEWER #2 (adversarial systems + ANN researcher). Audit this sandbox experiment. "
-        "REJECT if: (1) the required custom #[test] is missing or vacuous, (2) the diff special-cases "
-        "calibration queries/data or hardcodes answers, (3) it weakens tie-breaking/visited-set/recall "
-        "invariants, (4) any ef-ladder rung drops recall >0.002 without a justified matched-recall gain, "
-        "or (5) a build-lane speedup degrades graph recall. Otherwise ACCEPT. "
-        "Output ONLY strict JSON: {\"verdict\": \"ACCEPT\"|\"REJECT\", \"reason\": \"...\", \"followup\": \"...\"}.\n\n"
+        ("You are REVIEWER #2 (adversarial systems + ANN researcher). PRE-BENCHMARK PATCH AUDIT (no measured numbers yet — do NOT reject for missing numbers). "
+         "REJECT only if: (1) the required custom #[test] is missing or vacuous, (2) the patch special-cases "
+         "calibration queries/data or hardcodes answers, (3) it weakens tie-breaking/visited-set/recall "
+         "invariants, or (4) the patch is malformed/truncated/incomplete. Otherwise ACCEPT. "
+         if res.get("status") == "pre_bench_audit" else
+         "You are REVIEWER #2 (adversarial systems + ANN researcher). Audit this sandbox experiment. "
+         "REJECT if: (1) the required custom #[test] is missing or vacuous, (2) the diff special-cases "
+         "calibration queries/data or hardcodes answers, (3) it weakens tie-breaking/visited-set/recall "
+         "invariants, (4) any ef-ladder rung drops recall >0.002 without a justified matched-recall gain, "
+         "or (5) a build-lane speedup degrades graph recall. Otherwise ACCEPT. ")
+        + "Output ONLY strict JSON: {\"verdict\": \"ACCEPT\"|\"REJECT\", \"reason\": \"...\", \"followup\": \"...\"}.\n\n"
         + json.dumps(brief, ensure_ascii=False)
     )
     try:

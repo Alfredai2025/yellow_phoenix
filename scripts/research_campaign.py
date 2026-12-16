@@ -575,6 +575,23 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
             print(f"[DRAFT-SKIP] {card['name']}: {why[:140]}", flush=True)
         else:
             drafted.append((card, files, plan))
+            # 2026-12-16 council-gate: Reviewer #2 audits the exact patch BEFORE spending quiet-window time.
+            try:
+                import difflib as _dl
+                _diff_txt = "\n".join(
+                    "\n".join(_dl.unified_diff(
+                        (ROOT / _rel).read_text(encoding="utf-8").splitlines(),
+                        _new.splitlines(), fromfile=f"a/{_rel}", tofile=f"b/{_rel}", lineterm=""))
+                    for _rel, _new in files.items() if (ROOT / _rel).exists()
+                )
+                _pre = sl.review_experiment(card, plan, _diff_txt[:12000], {"status": "pre_bench_audit", "stage": "pre_bench"})
+                if _pre.get("verdict") == "REJECT":
+                    files, why = None, f"pre_bench_reviewer_rejected: {_pre.get('reason', '')[:220]}"
+                    print(f"[PRE-BENCH-REJECT] {card['name']}: {_pre.get('reason', '')[:120]}", flush=True)
+                    continue
+                print(f"[PRE-BENCH-ACCEPT] {card['name']}", flush=True)
+            except Exception as _pe:
+                print(f"[PRE-BENCH-AUDIT-WARN] {card['name']}: {_pe!r} (fail-soft)", flush=True)
             print(f"[DRAFTED] {card['name']} ({spent} tokens)", flush=True)
 
     to_bench = [(c, f, p) for c, f, p in drafted if f is not None]
@@ -694,6 +711,14 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                                     res["verdict"] = "NO-GAIN"
                                     res["stage"] = "court_hold"
                     rs.write_report(vid, card, res)
+                    # 2026-12-16 council-wire: 3-seat Server-Kimi Winner Council reviews every Court-eligible WIN.
+                    if res.get("verdict") == "PASS" and (res.get("court") or {}).get("promotion_eligible_for_human_review"):
+                        try:
+                            subprocess.Popen(["setsid", "nohup", "/root/yp_kimi/run_winner_council.sh", vid],
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            print(f"[COUNCIL-LAUNCHED] 3-seat Server-Kimi Council reviewing {vid}", flush=True)
+                        except Exception as _ce:
+                            print(f"[COUNCIL-WARN] {vid}: {_ce!r}", flush=True)
             except Exception as e:
                 res = {"status": "failed", "stage": "exception", "error": repr(e)}
             cv = map_verdict(res)
