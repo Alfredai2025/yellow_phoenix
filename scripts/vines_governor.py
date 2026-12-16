@@ -46,6 +46,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--setpoint", type=float, default=75.0)
     ap.add_argument("--queries", type=int, default=500)
+    ap.add_argument("--dry-run", action="store_true", help="notify-only: never write active_profile")
     args = ap.parse_args()
     profile = current_profile()
     print(f"[governor] current profile: {profile}  setpoint: {args.setpoint}")
@@ -85,7 +86,8 @@ def main():
         nxt = ORDER[min(ORDER.index(profile) + 1, 2)] if profile in ORDER else "standard"
         if nxt != profile:
             decision = f"escalate->{nxt}"
-            open(AP, "w").write(nxt + "\n")
+            if not args.dry_run:
+                open(AP, "w").write(nxt + "\n")
             note = f"vines_r1 {r['vines_r1']} < setpoint {args.setpoint}: escalating to {nxt} (codes prebuilt, switch is live)"
         else:
             decision = "maxed"
@@ -98,7 +100,8 @@ def main():
         if profile != "edge" and len(comfy) >= 2:
             prev = ORDER[ORDER.index(profile) - 1]
             decision = f"deescalate->{prev}"
-            open(AP, "w").write(prev + "\n")
+            if not args.dry_run:
+                open(AP, "w").write(prev + "\n")
             note = f"vines_r1 {r['vines_r1']} comfortably above setpoint across exams: de-escalating to {prev} to free RAM"
 
     entry = {"ts": r["ts"], "governor": True, "profile": profile,
@@ -106,6 +109,9 @@ def main():
              "vines_r1": r["vines_r1"], "setpoint": args.setpoint}
     with open("data/vines/health.jsonl", "a") as f:
         f.write(json.dumps(entry) + "\n")
+    if args.dry_run and decision not in ("hold", "unknown"):
+        print(f"[governor] DRY-RUN (active_profile unchanged): {decision}")
+        subprocess.run(["/root/yp_notify.sh", "YP VINES drift check (dry-run)", f"{profile}: {decision} — {note}"[:300]], capture_output=True, timeout=30)
     print(f"[governor] decision: {decision}")
     if note:
         print(f"[governor] note: {note}")

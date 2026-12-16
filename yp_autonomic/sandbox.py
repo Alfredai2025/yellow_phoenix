@@ -63,6 +63,26 @@ class SelfModificationSandbox:
                     "error": f"Import test failed: {smoke.stderr.decode()[:200]}",
                 }
 
+            # wire-7 (2026-12-16): FrankenClaw 5-layer AST gateway on every proposed .py change.
+            # Promoter directory-swap stays OFF per Option C; AST safety + kill-switch enforced here.
+            try:
+                from yp_autonomic.replication.frankenclaw import FrankenClaw
+                claw = FrankenClaw(yp_root=self.project_root)
+                for rel_path, content in files.items():
+                    if not rel_path.endswith(".py"):
+                        continue
+                    orig_p = os.path.join(self.project_root, rel_path)
+                    base_code = open(orig_p, encoding="utf-8").read() if os.path.exists(orig_p) else None
+                    rep = claw.review(content, mutation_type="patch", base_code=base_code)
+                    if not (rep.ast_valid and rep.gateway_layers.get("ast_safe", False)
+                            and rep.gateway_layers.get("kill_switch", False)
+                            and rep.gateway_layers.get("permission_token", True)):
+                        return {"success": False, "stage": "frankenclaw_ast",
+                                "error": "; ".join(rep.issues)[:300]}
+            except Exception as fc_err:
+                logger.warning(f"[SANDBOX] FrankenClaw gate error (fail-closed): {fc_err}")
+                return {"success": False, "stage": "frankenclaw_error", "error": repr(fc_err)[:200]}
+
             promoted = self._promote(change_id, description, files)
             self._history.append({
                 "change_id": change_id,

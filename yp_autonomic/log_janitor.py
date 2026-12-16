@@ -14,6 +14,7 @@ Adaptive rules:
 Wired into soak_24h.py main loop.
 """
 
+import os
 import gzip
 import json
 import shutil
@@ -302,6 +303,8 @@ class IntelligentLogJanitor:
                 print(f"[LogJanitor] Aged {f.name} -> archive")
 
     def _prune_if_disk_pressure(self):
+        if os.environ.get("YP_LOG_JANITOR_PRUNE", "0") != "1":
+            return  # Option C (2026-12-16): autonomous file deletion disabled
         free = self._free_gb()
         if free > self.DISK_PRESSURE_GB:
             return
@@ -332,6 +335,8 @@ class IntelligentLogJanitor:
 
     def _enforce_caps(self):
         """Hard size caps per tier. Oldest first. Incidents never pruned."""
+        if os.environ.get("YP_LOG_JANITOR_PRUNE", "0") != "1":
+            return  # Option C (2026-12-16): cap-prune disabled; rotate/compress/move only
         for tier_dir, max_bytes in [
             (self.hot_dir, self.HOT_MAX_BYTES),
             (self.warm_dir, self.WARM_MAX_BYTES),

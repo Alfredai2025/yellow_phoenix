@@ -351,11 +351,74 @@ def _vam_plan_wrap(prompt_class: str, payload: str):
     except Exception:
         return None, lambda _content: None
 
+
+def _vam_rust_wrap(prompt_class: str, payload: str):
+    """Opt-in (YP_VAM_WRAP=1) Two-Oracle VAM shortcut for rust_patch.
+    Hit requires >=0.98 exemplar cosine AND jailed `rustc --test` re-verification (living_wrap.verify_rust).
+    Writes admitted ONLY when jailed `rustc --test` passes (failed generations never grow mass)."""
+    if os.environ.get("YP_VAM_WRAP", "0") != "1" or prompt_class != "rust_patch":
+        return None, lambda _content: None
+    if os.environ.get("YP_VAM_RUST_WRAP", "1") != "1":
+        return None, lambda _content: None
+    try:
+        import sys as _sys
+        from pathlib import Path as _Path
+        hlns = _Path("/root/yp_mind_train/hlns")
+        if str(hlns) not in _sys.path:
+            _sys.path.insert(0, str(hlns))
+        from yp_columns import LivingMesh, text_vector, EXTERNAL_COMPILER_TEST
+        from living_wrap import verify_rust, RUST_SYSTEM
+        import re as _re
+        rustc_bin = "/root/.cargo/bin/rustc" if _Path("/root/.cargo/bin/rustc").exists() else "rustc"
+        def _blocks_to_rust(txt: str) -> str:
+            blocks = _re.findall(r'(?ms)^(?:REPLACE_FN:\s*[A-Za-z0-9_:<>]+|APPEND_CODE:[^\n]*)\s*\n```(?:rust|rs)?\s*\n(.*?)\n```', txt)
+            return chr(10).join(blocks) if blocks else txt
+
+        mesh_path = hlns / "mesh_state" / "server_rust.ypc"
+        if mesh_path.exists():
+            mesh = LivingMesh.load(mesh_path)
+        else:
+            seed_p = hlns / "linux_out.ypc"
+            mesh = LivingMesh.load(seed_p) if seed_p.exists() else LivingMesh(base=64)
+        cols = {c["name"]: c["id"] for c in mesh.stats().get("columns", [])}
+        cid = cols.get("rust_kernels")
+        if cid is None:
+            cid = mesh.add_column("rust_kernels", "rust", centroid_text="std-only rust numerical kernel pub fn cfg test widened integer simd")
+        vec = text_vector(payload[:1200])
+        dec = mesh.route(payload[:1200], energy=0.85, vec=vec, target_col=cid)
+        exs = dec.get("exemplars") or []
+        scratch = _Path("/root/yp_mind_train/run3/scratch_vam")
+        scratch.mkdir(parents=True, exist_ok=True)
+        if dec.get("shortcut_allowed") and exs and dec.get("top_exemplar_score", 0.0) >= 0.98:
+            cand = exs[0].get("payload", "")
+            if cand.strip().startswith("REPLACE_FN:") or cand.strip().startswith("APPEND_CODE:"):
+                ok_v, _, _ = verify_rust(_blocks_to_rust(cand), scratch, rustc_bin=rustc_bin)
+                if ok_v:
+                    return cand, lambda _content: None
+        def _record(content: str):
+            try:
+                if not (content.strip().startswith("REPLACE_FN:") or content.strip().startswith("APPEND_CODE:")):
+                    return
+                ok_v, _, _ = verify_rust(_blocks_to_rust(content), scratch, rustc_bin=rustc_bin)
+                if ok_v:
+                    mesh.record_outcome(cid, payload[:1200], content, "RUSTC_TEST_VERIFIED",
+                                        True, EXTERNAL_COMPILER_TEST, vec=vec)
+                    mesh_path.parent.mkdir(parents=True, exist_ok=True)
+                    mesh.save(mesh_path)
+            except Exception:
+                pass
+        return None, _record
+    except Exception:
+        return None, lambda _content: None
+
+
 def consult(prompt_class: str, payload: str) -> str:
     if prompt_class not in MODELS:
         raise ValueError(f"unknown prompt_class {prompt_class!r}; allowed: {sorted(MODELS)}")
     payload = _privacy_gate(payload)
     _vam_cached, _vam_record = _vam_plan_wrap(prompt_class, payload)
+    if _vam_cached is None and prompt_class == "rust_patch":
+        _vam_cached, _vam_record = _vam_rust_wrap(prompt_class, payload)
     if _vam_cached is not None:
         _log_usage(prompt_class, "vam/yp-columns-reflex", "local", {}, 0.0, escalated=False)
         return _vam_cached

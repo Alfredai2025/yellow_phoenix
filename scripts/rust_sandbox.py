@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(os.environ.get("YP_BASE_DIR", "/root/yellow_phoenix"))
@@ -588,6 +589,230 @@ def compile_with_retries(files: dict, card: dict, max_fixes: int = 3):
             for rel, code in files.items():
                 (sp / rel).write_text(code)
         return None, f"compile failed after {attempt + 1} attempt(s): {last_err[-400:]}", attempt + 1
+
+
+
+def _consult_rust_temp(payload: str, temp: float) -> str:
+    """Ledger-compliant SiliconFlow rust_patch call at explicit temperature (Build 6 Best-of-4)."""
+    if lc._day_tokens() >= lc.DAILY_TOKEN_CAP:
+        raise SystemExit(f"LLM DAILY TOKEN CEILING REACHED ({lc._day_tokens()}/{lc.DAILY_TOKEN_CAP})")
+    body = json.dumps({
+        "model": lc.MODELS["rust_patch"],
+        "messages": [{"role": "system", "content": lc.SYSTEM_PROMPTS["rust_patch"] + "\nOutput ONLY REPLACE_FN: <existing_fn> and/or APPEND_CODE: blocks with ```rust fences (NO unified diffs, NO prose)."},
+                     {"role": "user", "content": payload}],
+        "max_tokens": lc.MAX_TOKENS["rust_patch"],
+        "temperature": temp,
+        "enable_thinking": False,
+    }).encode()
+    t0 = time.monotonic()
+    req = urllib.request.Request(lc.API_URL, data=body, headers={"Content-Type": "application/json", "Authorization": "Bearer " + lc._load_key()})
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        d = json.loads(resp.read())
+    lc._log_usage("rust_patch", lc.MODELS["rust_patch"], "cloud", d.get("usage", {}), time.monotonic() - t0)
+    return d["choices"][0]["message"]["content"]
+
+
+def _rust_exemplar(card: dict) -> str:
+    """Top-1 verified non-identical Rust exemplar from hlns linux_out.ypc (rust_kernels column)."""
+    try:
+        hlns = "/root/yp_mind_train/hlns"
+        if hlns not in sys.path:
+            sys.path.insert(0, hlns)
+        from yp_columns import LivingMesh, text_vector
+        m = LivingMesh.load("/root/yp_mind_train/hlns/linux_out.ypc")
+        cid = next(c["id"] for c in m.stats()["columns"] if c["name"] == "rust_kernels")
+        q = f"Rust kernel {card.get('name')} {str(card.get('mechanism', ''))[:300]} std-only unit tests"
+        dec = m.route(q, energy=0.85, vec=text_vector(q), target_col=cid)
+        for ex in dec.get("exemplars") or []:
+            p = ex.get("payload", "")
+            if p and str(card.get("name", "")).split("_")[0] not in p[:80]:
+                return p[:1600]
+    except Exception:
+        pass
+    return ""
+
+
+def _strip_rust_cfg_tests(code: str) -> str:
+    """Brace-matched removal of #[cfg(test)] mod ... blocks (Build 6 hidden-test pattern)."""
+    out = []
+    pos = 0
+    pat = re.compile(r"#\[cfg\(test\)\]\s*(?:pub\s+)?mod\s+[A-Za-z0-9_]+\s*\{")
+    for m in pat.finditer(code):
+        out.append(code[pos:m.start()])
+        depth, i = 0, code.find("{", m.start())
+        while i < len(code):
+            if code[i] == "{":
+                depth += 1
+            elif code[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    break
+            i += 1
+        pos = i
+    out.append(code[pos:])
+    return "".join(out)
+
+
+def _differential_cargo_test(files: dict, rel: str, fn_name: str) -> tuple:
+    """Jailed differential #[test]: strip model's own tests, inject __orig_<fn> + 256-input equivalence test."""
+    orig_full = (ROOT / rel).read_text(encoding="utf-8")
+    spans = _find_fn_span(orig_full, fn_name)
+    if not spans:
+        return True, "no_orig_fn_skip"
+    s, e = spans
+    orig_fn = orig_full[s:e]
+    orig_renamed = re.sub(r"\bfn\s+" + re.escape(fn_name) + r"\b", f"fn __orig_{fn_name}", orig_fn, count=1)
+    cand_clean = _strip_rust_cfg_tests(files[rel])
+    # Only run differential test for pure scalar/slice fns whose signature mentions only primitives/slices
+    sig = orig_fn.split("{")[0]
+    if "self" in sig or "Kernel" in sig or "Walker" in sig or "Graph" in sig:
+        return True, "method_or_struct_skip"
+    harness = (
+        "\n#[cfg(test)]\nmod yp_hidden_equiv {\n"
+        "    use super::*;\n"
+        "    fn xs(s: &mut u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; *s }\n"
+        "    #[test] fn yp_hidden_equiv_test() {\n"
+        "        let mut st = 0x9e3779b97f4a7c15u64;\n"
+        "        for _ in 0..256 {\n"
+        "            let n = (xs(&mut st) % 33) as usize;\n"
+        "            let a: Vec<f32> = (0..n).map(|_| ((xs(&mut st) % 2001) as f32 - 1000.0) * 0.01).collect();\n"
+        "            let b: Vec<f32> = (0..n).map(|_| ((xs(&mut st) % 2001) as f32 - 1000.0) * 0.01).collect();\n"
+        "            let ai: Vec<i32> = a.iter().map(|&x| x as i32).collect();\n"
+        "            let bi: Vec<i32> = b.iter().map(|&x| x as i32).collect();\n"
+        "            let au: Vec<u32> = ai.iter().map(|&x| x as u32).collect();\n"
+        "            let bu: Vec<u32> = bi.iter().map(|&x| x as u32).collect();\n"
+        "            let au8: Vec<u8> = au.iter().map(|&x| x as u8).collect();\n"
+        "            let bu8: Vec<u8> = bu.iter().map(|&x| x as u8).collect();\n"
+        "            let au64: Vec<u64> = au.iter().map(|&x| x as u64).collect();\n"
+        "            let bu64: Vec<u64> = bu.iter().map(|&x| x as u64).collect();\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    # Only auto-generate call for simple 2-slice same-type -> scalar/Vec signatures
+    m_sig = re.search(r"fn\s+" + re.escape(fn_name) + r"\s*\(([^)]*)\)\s*->\s*([^{]+)", sig)
+    if not m_sig:
+        return True, "complex_sig_skip"
+    args_s, ret_s = m_sig.group(1), m_sig.group(2).strip()
+    parts = [p.strip() for p in args_s.split(",") if p.strip()]
+    if len(parts) != 2 or not all(("&[" in p) for p in parts):
+        return True, "non_2slice_skip"
+    tys = [p.split(":", 1)[1].strip() for p in parts]
+    if tys[0] != tys[1] or tys[0] not in ("&[f32]", "&[i32]", "&[u32]", "&[u8]", "&[u64]", "&[i8]", "&[i16]", "&[u16]"):
+        return True, "unsupported_slice_type_skip"
+    var = {"&[f32]": ("a", "b"), "&[i32]": ("ai", "bi"), "&[u32]": ("au", "bu"),
+           "&[u8]": ("au8", "bu8"), "&[u64]": ("au64", "bu64")}.get(tys[0])
+    if var is None:
+        return True, "unsupported_slice_type_skip"
+    call_new = f"{fn_name}(&{var[0]}, &{var[1]})"
+    call_old = f"__orig_{fn_name}(&{var[0]}, &{var[1]})"
+    if ret_s.startswith("Vec<"):
+        chk = f"let rn = {call_new}; let ro = {call_old}; assert_eq!(rn.len(), ro.len()); for (x, y) in rn.iter().zip(ro.iter()) {{ assert!((*x as f64 - *y as f64).abs() <= 1e-4 * (1.0 + (*y as f64).abs()), \"mismatch\"); }}"
+    elif ret_s in ("f32", "f64", "i32", "i64", "u32", "u64", "usize"):
+        chk = f"let rn = {call_new}; let ro = {call_old}; assert!((rn as f64 - ro as f64).abs() <= 1e-4 * (1.0 + (ro as f64).abs()), \"mismatch {{}} vs {{}}\", rn, ro);"
+    else:
+        return True, "unsupported_ret_skip"
+    harness = harness.replace("        }\n    }\n}", f"            {chk}\n        }}\n    }}\n}}")
+    mod_rs = "\n#[cfg(test)]\n" + orig_renamed + "\n" + harness
+
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    tb = RustSandboxTestbed()
+    env = tb._cargo_env()
+    with tempfile.TemporaryDirectory(prefix="yp_hid_", dir=str(WORK_DIR)) as sdir:
+        sp = Path(sdir)
+        for item in ("Cargo.toml", "Cargo.lock", "build.rs"):
+            if (ROOT / item).exists():
+                shutil.copy2(ROOT / item, sp / item)
+        shutil.copytree(ROOT / "src", sp / "src", ignore=shutil.ignore_patterns("*.bak*", "*_new.rs", "*_patch.rs"))
+        for sub in ("benches", "examples"):
+            if (ROOT / sub).is_dir():
+                shutil.copytree(ROOT / sub, sp / sub)
+        for k, v in files.items():
+            (sp / k).parent.mkdir(parents=True, exist_ok=True)
+            (sp / k).write_text(v)
+        target = sp / rel
+        target.write_text(cand_clean + mod_rs)
+        bin_name = Path(rel).stem if rel.startswith("src/bin/") else None
+        cmd = ["cargo", "test", "--release"] + (["--bin", bin_name] if bin_name else ["--lib"]) + ["yp_hidden_equiv_test", "--", "--test-threads=1"]
+        rc, out, err = tb._spawn(cmd, cwd=sdir, env=env, timeout=300)
+        if rc == 0:
+            return True, "HIDDEN_DIFFERENTIAL_PASS"
+        tail = (err + "\n" + out)[-350:]
+        if "test result: ok. 0 passed" in (out + err) or "0 filtered out" not in (out + err) and "running 0 tests" in (out + err):
+            return True, "no_matching_test_skip"
+        return False, f"hidden_diff_fail: {tail}"
+
+
+def draft_patch_stacked(card: dict, plan: dict, n: int = 4):
+    """Build 6 v3 Verified Stacked Generation on server:
+    verified exemplar + API map -> greedy pass@1 -> Best-of-(n-1) temp=0.3 (early exit)
+    -> compile repair (<=2) -> jailed hidden differential #[test] vs original fn."""
+    targets = [f for f in (plan or {}).get("target_files", []) if is_allowed_target(f)]
+    if not targets:
+        rel = str(card.get("target_rust_file") or "")
+        targets = [rel] if is_allowed_target(rel) else []
+    if not targets:
+        return None, "no valid targets", {}
+    orig_files = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in targets}
+    ex = _rust_exemplar(card)
+    api_map = _rust_api_map(orig_files)
+    fn_names = ", ".join(f"{rel}: {', '.join(_existing_fn_names(orig_files[rel], 40))}" for rel in targets)
+    brief = {"name": card.get("name"), "rival": card.get("rival"), "mechanism": str(card.get("mechanism", ""))[:700],
+             "invariants": str(card.get("invariants", ""))[:350], "custom_test": (plan or {}).get("custom_test", "")}
+    ex_block = f"\n\nVERIFIED RUST EXEMPLAR (match style; do NOT copy its fn name):\n```rust\n{ex}\n```" if ex else ""
+    base_prompt = (
+        "TASK:\n" + json.dumps(brief, ensure_ascii=False)
+        + "\n\nSTRICT OUTPUT: ONLY `REPLACE_FN: <existing_fn>` and/or `APPEND_CODE:` blocks with ```rust fences. NO unified diffs.\n"
+        + f"Valid REPLACE_FN targets: {fn_names}. Put ALL new helper fns + #[cfg(test)] mod tests in APPEND_CODE.\n"
+        + "=== EXACT RUST API MAP ===\n" + api_map + ex_block
+    )
+    stats = {"pass_at_1": False, "candidates_used": 0, "repairs_used": 0, "oracle": "NONE", "exemplar_used": bool(ex)}
+    last_why = ""
+    for idx in range(n):
+        temp = 0.0 if idx == 0 else 0.3
+        prompt = base_prompt + ("" if idx == 0 else f"\n\nCandidate {idx + 1}: previous attempt failed ({last_why[:220]}). Produce a corrected, compilable implementation.")
+        try:
+            raw = _consult_rust_temp(prompt, temp)
+        except SystemExit:
+            raise
+        except Exception as e:
+            last_why = repr(e)
+            continue
+        stats["candidates_used"] = idx + 1
+        if raw.strip().startswith("CANNOT_PORT"):
+            last_why = raw.strip()
+            continue
+        new_files, why = _apply_candidate_edit(orig_files, raw, fn_only=True)
+        if new_files is None:
+            last_why = why
+            continue
+        ok, why = _screen_files(orig_files, new_files)
+        if not ok:
+            last_why = why
+            continue
+        checked, cwhy, fixes = compile_with_retries(new_files, card, max_fixes=2)
+        stats["repairs_used"] += fixes if checked is not None else 0
+        if checked is None:
+            last_why = cwhy
+            continue
+        # Hidden differential oracle on first replaced fn (if simple 2-slice kernel)
+        oracle_ok, oracle_msg = True, "compile_and_custom_test_pass"
+        for rel, code in checked.items():
+            for b_fn, _ in _extract_fn_blocks(raw):
+                if b_fn:
+                    oracle_ok, oracle_msg = _differential_cargo_test(checked, rel, b_fn)
+                    break
+            if not oracle_ok:
+                break
+        stats["oracle"] = oracle_msg
+        if not oracle_ok:
+            last_why = oracle_msg
+            continue
+        if idx == 0:
+            stats["pass_at_1"] = True
+        return checked, f"ok (stacked cand={idx + 1}, oracle={oracle_msg})", stats
+    return None, f"stacked failed after {stats['candidates_used']} candidates: {last_why[:250]}", stats
 
 
 def write_report(variant_id: str, card: dict, res: dict):

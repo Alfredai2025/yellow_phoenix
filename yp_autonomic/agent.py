@@ -355,7 +355,11 @@ class AutonomicAgent:
 
         for finding in throttled:
             finding["sensor"] = sensor.name
-            finding = self.holographic_memory.enrich(finding)
+            if os.environ.get("YP_HOLO_ENRICH", "0") == "1":
+                try:
+                    finding = self.holographic_memory.enrich(finding)
+                except Exception:
+                    pass
             try:
                 finding = self.semantic_memory.enrich(finding)  # wire-1: rag_context for the court
             except Exception as _se:
@@ -588,8 +592,11 @@ class AutonomicAgent:
     def _on_sensor_event(self, sensor_name: str, finding: dict):
         """Process a finding from an event-driven sensor."""
         finding["sensor"] = sensor_name
-        if hasattr(self, "holographic_memory") and self.holographic_memory:
-            finding = self.holographic_memory.enrich(finding)
+        if os.environ.get("YP_HOLO_ENRICH", "0") == "1" and hasattr(self, "holographic_memory") and self.holographic_memory:
+            try:
+                finding = self.holographic_memory.enrich(finding)
+            except Exception:
+                pass
             try:
                 finding = self.semantic_memory.enrich(finding)  # wire-1: rag_context for the court
             except Exception as _se:
@@ -900,6 +907,27 @@ class AutonomicAgent:
                     self.memory.run_daily_maintenance()
                 except Exception as e:
                     logger.warning(f"Daily maintenance failed: {e}")
+                # wire-8 (2026-12-16): IntelligentLogJanitor — Option-C-safe (rotate/gzip/move ONLY; prune OFF)
+                if os.environ.get("YP_LOG_JANITOR", "1") == "1":
+                    try:
+                        from yp_autonomic.log_janitor import wire_log_janitor
+                        smoke_log = BASE_DIR / "logs" / "autopoiesis_smoke.log"
+                        if smoke_log.exists():
+                            jan = wire_log_janitor(smoke_log, BASE_DIR / "data" / "log_janitor")
+                            jan.run_maintenance(self._cycle_count)
+                    except Exception as _je:
+                        logger.warning(f"[LogJanitor] daily tick failed: {_je}")
+                # wire-10 (2026-12-16): VINES governor read-only drift check (--dry-run, notify-only)
+                if os.environ.get("YP_VINES_DAILY_CHECK", "1") == "1":
+                    try:
+                        subprocess.Popen(
+                            ["nice", "-n", "19", sys.executable, str(BASE_DIR / "scripts" / "vines_governor.py"),
+                             "--queries", "50", "--dry-run"],
+                            cwd=str(BASE_DIR),
+                            stdout=open(BASE_DIR / "logs" / "vines_daily_check.log", "a"),
+                            stderr=subprocess.STDOUT, start_new_session=True)
+                    except Exception as _ve:
+                        logger.warning(f"[VinesGovernor] daily check launch failed: {_ve}")
 
             if self._cycle_count % 2160 == 0:
                 try:

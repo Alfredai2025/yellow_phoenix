@@ -401,7 +401,7 @@ _PAUSED_BY_US = False
 CORE_CONTINUOUS_UNITS = (
     "yp-autopoiesis", "yp-brain", "yp-command", "yp-corpusfp",
     "yp-growth-loop", "yp-diagnosis-loop", "yp-study-loop",
-    "yp-feedwatch", "yp-local-llm",  # ypnotify is a .timer — re-armed by the enabled-timer loop below
+    "yp-feedwatch", "yp-local-llm", "yp-portal",  # ypnotify is a .timer — re-armed by the enabled-timer loop below
 )
 
 
@@ -506,6 +506,11 @@ def notify(title: str, body: str):
         pass
 
 
+
+def res_lane_query_kernel(card: dict, files: dict) -> bool:
+    return "src/glove2_kernel.rs" in files and "src/bin/pq_vamana.rs" not in files
+
+
 def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
     """Draft patches (organism awake), then benchmark them together inside ONE quiet window."""
     rag_map = {} if args.dry_run else organs.rag_batch_context(batch)
@@ -544,6 +549,13 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 else:
                     print(f"[PLAN] {card['name']}: lane={plan['lane']} targets={plan['target_files']} ef={plan['primary_ef']} — {plan['hypothesis'][:110]}", flush=True)
                     files, why = rs.draft_patch(card, plan)
+                    if files is None and plan.get("lane") == "query" and os.environ.get("YP_STACKED_GEN", "1") == "1":
+                        print(f"[STACKED-GEN] {card['name']}: single-shot draft failed ({why[:80]}) -> Build 6 v3 Best-of-4 ...", flush=True)
+                        files, why, _st = rs.draft_patch_stacked(card, plan, n=4)
+                        if files is not None:
+                            card = dict(card)
+                            card["_stacked_gen"] = _st
+                            print(f"[STACKED-GEN-PASS] {card['name']}: {_st}", flush=True)
                 if files is not None:
                     cache_p.parent.mkdir(parents=True, exist_ok=True)
                     cache_p.write_text(json.dumps({"card_name": card["name"], "plan": plan, "files": files, "drafted_at": _now()}))
@@ -634,9 +646,20 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 except SystemExit as cap:
                     state["status"] = f"budget_stopped: {cap}"
                     break
+                if checked is None and res_lane_query_kernel(card, files) and os.environ.get("YP_STACKED_GEN", "1") == "1":
+                    print(f"[STACKED-GEN] {card['name']}: compile_retries failed -> Build 6 v3 Best-of-4 ...", flush=True)
+                    s_files, s_why, s_stats = rs.draft_patch_stacked(card, plan, n=4)
+                    if s_files is not None:
+                        files = s_files
+                        checked, cwhy, attempts = rs.compile_with_retries(files, card, max_fixes=1)
+                        res_stacked = s_stats
+                    else:
+                        res_stacked = s_stats
+                else:
+                    res_stacked = None
                 if checked is None:
                     res = {"status": "failed", "stage": "compile_retries", "error": cwhy,
-                           "compile_attempts": attempts}
+                           "compile_attempts": attempts, "stacked_gen": res_stacked}
                 else:
                     const_before = organs.constitutional_snapshot()
                     calib_info = organs.calibrate_and_settle()

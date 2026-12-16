@@ -64,6 +64,22 @@ class ConstitutionalEngine:
         self._tick = _lib.yp_golden_hash_tick()
         return self._tick
 
+    def trinity_status(self) -> dict:
+        """Passive read-only Trinity wallet status (wire-9). Fail-soft if libpams lacks trinity feature."""
+        try:
+            fn = getattr(_lib, "yp_trinity_wallet_status", None)
+            init = getattr(_lib, "yp_trinity_init", None)
+            if fn is None or init is None:
+                return {"available": False}
+            init.restype = ctypes.c_void_p
+            fn.restype = ctypes.c_char_p
+            init()
+            raw = fn()
+            import json as _json
+            return {"available": True, "wallets": _json.loads(raw.decode("utf-8")) if raw else {}}
+        except Exception as e:
+            return {"available": False, "error": repr(e)[:120]}
+
     def adjudicate(self, telemetry: dict) -> tuple:
         """
         Run constitutional adjudication.
