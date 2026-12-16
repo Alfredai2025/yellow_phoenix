@@ -454,7 +454,7 @@ def draft_patch(card: dict, plan: dict = None):
     )
     caller_ctx = _caller_context(targets, orig_files)
     raw, need_fn, fmt_retry = "", "", False
-    per_budget = max(16_000, 40_000 // len(targets))
+    per_budget = max(8_000, 24_000 // len(targets))  # 2026-12-16: leave 26k headroom for api_map (7.5k) + caller_ctx (5.5k) under 50k cap
     for attempt in range(3):
         excerpts = "\n\n".join(
             f"=== TARGET FILE: {rel} ===\n" + _excerpt_for_card(orig_files[rel], card, budget=per_budget, extra_fn=need_fn)
@@ -612,6 +612,9 @@ def _consult_rust_temp(payload: str, temp: float) -> str:
     return d["choices"][0]["message"]["content"]
 
 
+_EXEMPLAR_MESH = None
+
+
 def _rust_exemplar(card: dict) -> str:
     """Top-1 verified non-identical Rust exemplar from hlns linux_out.ypc (rust_kernels column)."""
     try:
@@ -619,7 +622,10 @@ def _rust_exemplar(card: dict) -> str:
         if hlns not in sys.path:
             sys.path.insert(0, hlns)
         from yp_columns import LivingMesh, text_vector
-        m = LivingMesh.load("/root/yp_mind_train/hlns/linux_out.ypc")
+        global _EXEMPLAR_MESH
+        if _EXEMPLAR_MESH is None:
+            _EXEMPLAR_MESH = LivingMesh.load("/root/yp_mind_train/hlns/linux_out.ypc")
+        m = _EXEMPLAR_MESH
         cid = next(c["id"] for c in m.stats()["columns"] if c["name"] == "rust_kernels")
         q = f"Rust kernel {card.get('name')} {str(card.get('mechanism', ''))[:300]} std-only unit tests"
         dec = m.route(q, energy=0.85, vec=text_vector(q), target_col=cid)

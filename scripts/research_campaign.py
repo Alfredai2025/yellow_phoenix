@@ -548,7 +548,12 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                     print(f"[GRAVEYARD-SKIP] {card['name']} (0 draft tokens): {plan.get('reason', '')[:120]}", flush=True)
                 else:
                     print(f"[PLAN] {card['name']}: lane={plan['lane']} targets={plan['target_files']} ef={plan['primary_ef']} — {plan['hypothesis'][:110]}", flush=True)
-                    files, why = rs.draft_patch(card, plan)
+                    try:
+                        files, why = rs.draft_patch(card, plan)
+                    except SystemExit:
+                        raise
+                    except Exception as _de:
+                        files, why = None, f"draft_error: {_de}"
                     if files is None and plan.get("lane") == "query" and os.environ.get("YP_STACKED_GEN", "1") == "1":
                         print(f"[STACKED-GEN] {card['name']}: single-shot draft failed ({why[:80]}) -> Build 6 v3 Best-of-4 ...", flush=True)
                         files, why, _st = rs.draft_patch_stacked(card, plan, n=4)
