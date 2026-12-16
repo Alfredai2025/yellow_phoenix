@@ -70,11 +70,12 @@ class SystemHygieneSensor(Sensor):
                 # Recurrence: increment suppressed counter and emit status "ok"
                 self._ledger[h]["suppressed"] += 1
                 suppressed = self._ledger[h]["suppressed"]
-                logger.info(
-                    "Suppressed duplicate hygiene finding %s (count: %d)",
-                    h,
-                    suppressed,
-                )
+                if suppressed == 1:
+                    logger.info(
+                        "Suppressed duplicate hygiene finding %s (count: %d)",
+                        h,
+                        suppressed,
+                    )
                 ok_finding = f.copy()
                 ok_finding["severity"] = "OK"
                 ok_finding["status"] = "ok"
