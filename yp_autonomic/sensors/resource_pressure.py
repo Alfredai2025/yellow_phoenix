@@ -252,7 +252,7 @@ class ResourcePressureSensor(Sensor):
                                 "type": "disk_critical",
                                 "message": f"Disk usage: {used_percent}%",
                                 "target": str(BASE_DIR),
-                                "auto_fixable": False,
+                                "auto_fixable": True,
                                 "disk_percent": used_percent,
                             })
                         elif used_percent > 85:
@@ -262,7 +262,7 @@ class ResourcePressureSensor(Sensor):
                                 "type": "disk_pressure",
                                 "message": f"Disk usage: {used_percent}%",
                                 "target": str(BASE_DIR),
-                                "auto_fixable": False,
+                                "auto_fixable": True,
                                 "disk_percent": used_percent,
                             })
                     except ValueError:

@@ -8,6 +8,7 @@ import sys
 import json
 import time
 import shutil
+import hashlib
 import logging
 import sqlite3
 import subprocess
@@ -138,12 +139,8 @@ class RebuildHNSWActuator(Actuator):
                 "escalate": "notify",
             }
 
-        # ── Safety 3: Backup old HNSW ──
-        ts = time.strftime("%Y%m%d_%H%M%S")
-        backup = HNSW_PATH.with_suffix(f".bin.bak.{ts}")
-        if HNSW_PATH.exists():
-            shutil.copy2(HNSW_PATH, backup)
-            logger.info(f"HNSW backed up: {backup}")
+        # ── Safety 3: Backup old HNSW (dedup by SHA-256, keep newest 2) ──
+        backup = self._backup_current()
 
         # ── Rebuild ──
         try:
@@ -235,8 +232,49 @@ class RebuildHNSWActuator(Actuator):
         logger.info(f"HNSW rebuilt: {len(hnsw):,} nodes")
         return len(hnsw)
 
+    @staticmethod
+    def _sha256(path: Path) -> str:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def _backup_current(self):
+        """Back up HNSW_PATH unless an identical SHA-256 backup exists; keep newest 2."""
+        backup = None
+        if not HNSW_PATH.exists():
+            return None
+        prefix = HNSW_PATH.name + ".bak."
+        existing = sorted(
+            (p for p in HNSW_PATH.parent.iterdir() if p.is_file() and p.name.startswith(prefix)),
+            key=lambda p: p.name,
+            reverse=True,
+        )
+        src_size = HNSW_PATH.stat().st_size
+        src_sha = self._sha256(HNSW_PATH)
+        for p in existing:
+            if p.stat().st_size == src_size and self._sha256(p) == src_sha:
+                backup = p
+                logger.info(f"HNSW backup skipped (identical SHA-256 already at {p.name})")
+                break
+        if backup is None:
+            now = time.time()
+            ts = time.strftime("%Y%m%d_%H%M%S", time.localtime(now)) + f"_{int((now % 1) * 1000):03d}"
+            backup = HNSW_PATH.with_suffix(f".bin.bak.{ts}")
+            shutil.copy2(HNSW_PATH, backup)
+            existing.insert(0, backup)
+            logger.info(f"HNSW backed up: {backup}")
+        for old in existing[2:]:
+            try:
+                old.unlink()
+                logger.info(f"HNSW old backup rotated out: {old.name}")
+            except OSError as e:
+                logger.warning(f"Could not rotate old backup {old}: {e}")
+        return backup
+
     def _verify(self, expected_count: int):
-        """Verify saved HNSW can be loaded and node count matches DB."""
+        """Verify saved HNSW can be loaded and covers all available hashes."""
         hnsw = BinaryHNSW(RustBridge())
         hnsw.new()
         if not hnsw.load(str(HNSW_PATH)):
@@ -245,12 +283,21 @@ class RebuildHNSWActuator(Actuator):
         actual_count = len(hnsw)
         db_count = sqlite3.connect(DB_PATH).execute("SELECT COUNT(*) FROM papers").fetchone()[0]
 
-        # 2026-12-02 fix-all: the DB is ALIVE (harvest/meals add papers daily —
-        # +1,980 during today's rebuild alone). Tolerance = 1% so growth passes
-        # but a real indexing gap (the 79,729-paper class, 6.3%) still fails loudly.
-        db_tol = max(2000, int(0.01 * db_count))
-        if abs(actual_count - db_count) > db_tol:
-            raise RuntimeError(f"HNSW node mismatch: {actual_count} vs DB {db_count} (tol {db_tol})")
+        # 2026-12-16 diskfix: _rebuild() can only index min(db_count, hash_count)
+        # papers. Comparing against raw DB count when hashes lagged behind the DB
+        # caused an infinite rebuild -> verify-fail -> rollback loop (542 backups).
+        hash_path = BASE / "data" / "itq_hashes_1m.npy"
+        hash_count = int(np.load(hash_path, mmap_mode="r").shape[0]) if hash_path.exists() else db_count
+        target_count = min(db_count, hash_count)
+        if db_count > hash_count:
+            logger.info(
+                f"DB has {db_count:,} papers vs {hash_count:,} hashes; "
+                f"verifying against {target_count:,} indexable papers"
+            )
+
+        db_tol = max(2000, int(0.01 * target_count))
+        if abs(actual_count - target_count) > db_tol:
+            raise RuntimeError(f"HNSW node mismatch: {actual_count} vs indexable {target_count} (tol {db_tol})")
 
         if abs(actual_count - expected_count) > 1000:
             raise RuntimeError(f"HNSW count mismatch: {actual_count} vs expected {expected_count}")

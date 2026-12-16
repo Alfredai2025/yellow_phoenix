@@ -50,16 +50,9 @@ class ModuleDiscoverySensor(Sensor):
 
     def sense(self) -> List[Dict[str, Any]]:
         """Return findings as expected by the autonomic agent."""
-        self._dedup_cache = set()
-        self._suppressed_count = 0
         result = self.scan()
         findings = []
         for f in result.get("findings", []):
-            key = (f.get("type"), f.get("target"))
-            if key in self._dedup_cache:
-                self._suppressed_count += 1
-                continue
-            self._dedup_cache.add(key)
             finding = dict(f)
             finding["category"] = finding.get("category", "module_discovery")
             finding.setdefault("auto_fixable", finding["type"] == "missing_bridge")
@@ -70,6 +63,10 @@ class ModuleDiscoverySensor(Sensor):
         return findings
 
     def scan(self) -> Dict[str, Any]:
+        # Per-run dedup cache: reset at start of each scan
+        self._dedup_cache = set()
+        self._suppressed_count = 0
+
         findings: List[Dict[str, Any]] = []
         rust_fns = self._scan_rust_ffi()
         py_wrappers = self._scan_python_bridge()
@@ -77,7 +74,7 @@ class ModuleDiscoverySensor(Sensor):
         # Check for missing Python wrappers
         for (fn_name, args, ret) in rust_fns:
             if fn_name not in py_wrappers:
-                findings.append({
+                finding = {
                     "severity": "MEDIUM",
                     "category": "module_discovery",
                     "type": "missing_bridge",
@@ -85,7 +82,13 @@ class ModuleDiscoverySensor(Sensor):
                     "target": fn_name,
                     "auto_fixable": True,
                     "meta": {"args": args, "ret": ret, "language": "rust"},
-                })
+                }
+                key = (finding["target"], finding["type"])  # (module_name, status)
+                if key in self._dedup_cache:
+                    self._suppressed_count += 1
+                    continue
+                self._dedup_cache.add(key)
+                findings.append(finding)
 
         # Check for orphan Python modules in yp_autonomic/
         autonomic_dir = self.project_root / "yp_autonomic"
@@ -94,14 +97,20 @@ class ModuleDiscoverySensor(Sensor):
                 continue
             mod_name = str(py_file.relative_to(self.project_root)).replace("/", ".").replace(".py", "")
             if not self._is_module_wired(mod_name):
-                findings.append({
+                finding = {
                     "severity": "LOW",
                     "category": "module_discovery",
                     "type": "orphan_module",
                     "message": f"Module {mod_name} may be unwired",
                     "target": mod_name,
                     "auto_fixable": False,
-                })
+                }
+                key = (finding["target"], finding["type"])  # (module_name, status)
+                if key in self._dedup_cache:
+                    self._suppressed_count += 1
+                    continue
+                self._dedup_cache.add(key)
+                findings.append(finding)
 
         return {
             "status": "ALERT" if findings else "HEALTHY",

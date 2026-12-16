@@ -39,6 +39,7 @@ RBAC_MATRIX = {
     "repair_schema": {"auto", "operator", "admin"},
     "rebuild_hnsw": {"auto", "operator", "admin"},
     "throttle": {"auto", "operator", "admin"},
+    "clean_disk": {"auto", "operator", "admin"},
     "none": {"auto", "operator", "admin"},
     "thermal_sleep": {"auto", "operator", "admin"},
     "thermal_wake": {"auto", "operator", "admin"},

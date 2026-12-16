@@ -53,7 +53,7 @@ class ServiceHealthSensor(Sensor):
             try:
                 req = urllib.request.Request(self._api_url, method="GET")
                 req.add_header("Accept", "application/json")
-                with urllib.request.urlopen(req, timeout=0) as resp:
+                with urllib.request.urlopen(req, timeout=3) as resp:
                     if resp.status != 200:
                         if attempt < max_attempts:
                             time.sleep(backoff)
@@ -104,17 +104,6 @@ class ServiceHealthSensor(Sensor):
                 "auto_fixable": False,
             })
         else:
-            age_hours = (time.time() - self._hnsw_path.stat().st_mtime) / 3600
-            if age_hours > 24:
-                findings.append({
-                    "severity": "MEDIUM",
-                    "category": "service",
-                    "type": "hnsw_stale",
-                    "message": f"HNSW index is {age_hours:.1f} hours old",
-                    "target": str(self._hnsw_path),
-                    "auto_fixable": True,
-                    "age_hours": round(age_hours, 1),
-                })
             size_mb = self._hnsw_path.stat().st_size / (1024 * 1024)
             if size_mb < 100:  # Expected ~232MB for 1M papers
                 findings.append({
@@ -126,7 +115,61 @@ class ServiceHealthSensor(Sensor):
                     "auto_fixable": False,
                     "size_mb": round(size_mb, 1),
                 })
+            else:
+                # 2026-12-16 diskfix: mtime age alone never makes a static index stale.
+                # Check loadability + coverage against the available hash source (cached 6h
+                # or on mtime change) so a healthy index is never rebuilt in a loop.
+                stale = self._hnsw_coverage_gap()
+                if stale is not None:
+                    findings.append({
+                        "severity": "MEDIUM",
+                        "category": "service",
+                        "type": "hnsw_stale",
+                        "message": stale,
+                        "target": str(self._hnsw_path),
+                        "auto_fixable": True,
+                    })
         return findings
+
+    def _hnsw_coverage_gap(self):
+        """Return a reason string if HNSW fails to load or lacks available hashes; else None."""
+        try:
+            mtime = self._hnsw_path.stat().st_mtime
+        except OSError:
+            return "HNSW index stat failed"
+        cache = getattr(self, "_hnsw_check_cache", None)
+        if cache and cache[0] == mtime and (time.time() - cache[1]) < 6 * 3600:
+            return cache[2]
+        reason = None
+        try:
+            import numpy as np
+            from yp_bridge import RustBridge, BinaryHNSW
+            h = BinaryHNSW(RustBridge())
+            h.new()
+            if not h.load(str(self._hnsw_path)):
+                reason = "HNSW index failed to load"
+            else:
+                nodes = len(h)
+                if nodes <= 0:
+                    reason = "HNSW index has 0 nodes"
+                else:
+                    hash_path = self._hnsw_path.parent / "itq_hashes_1m.npy"
+                    expected = None
+                    if hash_path.exists():
+                        expected = int(np.load(hash_path, mmap_mode="r").shape[0])
+                    elif self._arxiv_db.exists():
+                        import sqlite3
+                        con = sqlite3.connect(f"file:{self._arxiv_db}?mode=ro", uri=True)
+                        try:
+                            expected = int(con.execute("SELECT COUNT(*) FROM papers").fetchone()[0])
+                        finally:
+                            con.close()
+                    if expected and nodes < expected * 0.99:
+                        reason = f"HNSW index has {nodes:,} nodes vs {expected:,} available hashes"
+        except Exception as e:
+            logger.warning("HNSW coverage check error: %s", e)
+        self._hnsw_check_cache = (mtime, time.time(), reason)
+        return reason
 
     def _check_arxiv_db(self) -> List[Dict]:
         findings = []

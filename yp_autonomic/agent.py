@@ -64,6 +64,9 @@ class AutonomicAgent:
 
         self.sensors = sensors or []
         self.sensors.append(LidSensor())
+        # 2026-12-16 diskfix: wire DiskPressureSensor on root filesystem -> clean_disk
+        from yp_autonomic.sensors.disk_pressure import DiskPressureSensor
+        self.sensors.append(DiskPressureSensor(path="/"))
         self.actuators = actuators or {}
         self.actuators["thermal_sleep"] = self._thermal_sleep
         self.actuators["release_memory"] = ReleaseMemoryActuator()

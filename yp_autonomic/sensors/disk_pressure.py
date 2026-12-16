@@ -1,11 +1,15 @@
-"""Disk pressure sensor with autonomic throttle signal."""
+"""Disk pressure sensor with autonomic cleanup + throttle signal."""
 import shutil
-import os
-from typing import Dict, Any
+from typing import Dict, Any, List
+
+from yp_autonomic.sensors import Sensor
 
 
-class DiskPressureSensor:
-    def __init__(self, path: str = "/Users/mac", threshold_pct: float = 80.0, critical_pct: float = 90.0):
+class DiskPressureSensor(Sensor):
+    name = "disk_pressure"
+    interval_seconds = 300
+
+    def __init__(self, path: str = "/", threshold_pct: float = 85.0, critical_pct: float = 90.0):
         self.path = path
         self.threshold_pct = threshold_pct
         self.critical_pct = critical_pct
@@ -26,6 +30,22 @@ class DiskPressureSensor:
             }
         except Exception as e:
             return {"ok": False, "error": str(e), "pct": 0.0, "pressure": "unknown", "throttle": False}
+
+    def sense(self) -> List[Dict[str, Any]]:
+        state = self.read()
+        if not state.get("ok") or state["pressure"] == "normal":
+            return []
+        critical = state["pressure"] == "critical"
+        return [{
+            "severity": "CRITICAL" if critical else "HIGH",
+            "category": "resource",
+            "sensor": self.name,
+            "type": "disk_critical" if critical else "disk_pressure",
+            "message": f"Disk usage on {self.path}: {state['pct']}% ({state['free_gb']} GB free)",
+            "target": self.path,
+            "auto_fixable": True,
+            "disk_percent": state["pct"],
+        }]
 
     def throttle_advice(self) -> Dict[str, Any]:
         """Return advice dict for the autonomic loop."""

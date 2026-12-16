@@ -38,7 +38,10 @@ class RuleBasedCortex:
         ("service_health", "hnsw_corrupt"): "heal",
         ("service_health", "api_unresponsive"): "restart",
         ("resource_pressure", "memory_critical"): "notify",
-        ("resource_pressure", "disk_critical"): "notify",
+        ("resource_pressure", "disk_critical"): "clean_disk",
+        ("resource_pressure", "disk_pressure"): "clean_disk",
+        ("disk_pressure", "disk_critical"): "clean_disk",
+        ("disk_pressure", "disk_pressure"): "clean_disk",
         ("memory_leak", "python_rss_high"): "notify",
         ("encoder_drift", "hash_quality_drop"): "retrain_model",
         ("encoder_drift", "embedding_shift"): "notify",
@@ -82,6 +85,10 @@ class RuleBasedCortex:
         ("service_health", "api_unresponsive", "restart"),
         ("service_health", "hnsw_stale", "rebuild_hnsw"),
         ("query_load", "high_qps", "throttle"),
+        ("resource_pressure", "disk_critical", "clean_disk"),
+        ("resource_pressure", "disk_pressure", "clean_disk"),
+        ("disk_pressure", "disk_critical", "clean_disk"),
+        ("disk_pressure", "disk_pressure", "clean_disk"),
     }
 
     NEVER_AUTO_ACTIONS = {
