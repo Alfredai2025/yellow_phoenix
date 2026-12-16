@@ -19,8 +19,12 @@ STATE = BASE / "data" / "thought_loop_state.json"
 TOKENS = BASE / "logs" / "llm_consult_tokens.jsonl"
 SCORES = BASE / "data" / "sensor_scores.jsonl"
 TRUST = BASE / "data" / "sensor_trust.json"
+DIARY = BASE / "data" / "diary.jsonl"
+GOALS = BASE / "data" / "goals.jsonl"
 RUT_CYCLES = 8          # same idea skipped this many cycles = a rut
 DAILY_BUDGET = 1_000_000
+CALIBRATION_MIN_N = 10
+CALIBRATION_RECENT_DAYS = 7
 
 
 class MetacognitionSensor(Sensor):
@@ -66,6 +70,67 @@ class MetacognitionSensor(Sensor):
             pass
         return 0
 
+    def _brier_calibration(self) -> int:
+        """Compute Brier score for recent diary/goal confidence vs success.
+
+        Reads diary.jsonl and goals.jsonl, buckets entries by stated confidence,
+        compares to observed follow-up success, and logs the result. Returns 0
+        without adding sensor findings (no alarms).
+        """
+        cutoff = time.time() - CALIBRATION_RECENT_DAYS * 86400
+        pairs = []
+        for path in (DIARY, GOALS):
+            try:
+                if not path.exists():
+                    continue
+                for line in path.read_text().splitlines():
+                    try:
+                        r = json.loads(line)
+                        ts = r.get("ts")
+                        if not ts:
+                            continue
+                        # accept ISO strings or epoch numbers
+                        if isinstance(ts, str):
+                            try:
+                                ts_val = time.mktime(time.strptime(ts, "%Y-%m-%dT%H:%M:%S"))
+                            except ValueError:
+                                try:
+                                    ts_val = time.mktime(time.strptime(ts, "%Y-%m-%d"))
+                                except ValueError:
+                                    continue
+                        else:
+                            ts_val = float(ts)
+                        if ts_val < cutoff:
+                            continue
+                        conf = r.get("confidence")
+                        succ = r.get("success")
+                        if conf is None or succ is None:
+                            continue
+                        conf = float(conf)
+                        succ = float(succ)
+                        if not (0.0 <= conf <= 1.0 and succ in (0.0, 1.0)):
+                            continue
+                        pairs.append((conf, succ))
+                    except Exception:
+                        continue
+            except Exception:
+                continue
+
+        n = len(pairs)
+        if n == 0:
+            brier = 0.0
+            status = f"soft-unknown (n<{CALIBRATION_MIN_N})"
+        else:
+            brier = sum((p - s) ** 2 for p, s in pairs) / n
+            if n < CALIBRATION_MIN_N:
+                status = f"soft-unknown (n<{CALIBRATION_MIN_N})"
+            else:
+                mean_conf = sum(p for p, _ in pairs) / n
+                mean_succ = sum(s for _, s in pairs) / n
+                status = "overconfident" if mean_conf - mean_succ > 0.1 else "calibrated"
+        logger.info("metacognition: brier calibration: brier=%.3f status=%s (n=%d)", brier, status, n)
+        return 0
+
     def sense(self) -> List[Dict]:
         now = time.time()
         if now - self._last < 300:  # every 5 min is plenty for meta-awareness
@@ -108,4 +173,6 @@ class MetacognitionSensor(Sensor):
                         "score": -1.0 if pct > 0.9 else 0.0})
         except Exception:
             pass
+
+        self._brier_calibration()
         return out
