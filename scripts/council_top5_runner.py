@@ -58,7 +58,7 @@ def wait_and_launch():
     env = dict(os.environ)
     cmd = [
         "systemd-run", "--unit=camp-worker", "--property=MemoryMax=6G", "--property=TimeoutStopSec=30",
-        "--setenv=YP_CAMPAIGN_TOKEN_CAP=200000", "--setenv=YP_CAMPAIGN_MAX_USD=0.50",
+        "--setenv=YP_CAMPAIGN_TOKEN_CAP=200000", "--setenv=YP_CAMPAIGN_MAX_USD=0.50", "--setenv=YP_LOCAL_LLM=0",
         "/root/yellow_phoenix/.venv/bin/python", "/root/yellow_phoenix/scripts/council_top5_runner.py", "--run",
     ]
     print("[TOP5-LAUNCH]", " ".join(cmd), flush=True)

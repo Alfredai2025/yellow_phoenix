@@ -178,13 +178,28 @@ class ModuleDiscoverySensor(Sensor):
         return set(PY_WRAPPER_RE.findall(text))
 
     def _is_module_wired(self, mod_name: str) -> bool:
-        """Check if module appears in bridge, orchestrator, or __init__."""
+        """Check module path, module stem, or exported class/function names in live entrypoints."""
+        import re as _re
         checks = [
             self.bridge_path,
+            self.project_root / "yp_autonomic" / "agent.py",
             self.project_root / "yp_autonomic" / "orchestrator.py",
             self.project_root / "yp_autonomic" / "__init__.py",
+            self.project_root / "yp_autonomic" / "sensors" / "__init__.py",
+            self.project_root / "yp_autonomic" / "actuators" / "__init__.py",
         ]
+        stem = mod_name.rsplit(".", 1)[-1]
+        py_file = self.project_root / (mod_name.replace(".", "/") + ".py")
+        symbols = [mod_name, stem]
+        if py_file.exists():
+            src = py_file.read_text(encoding="utf-8", errors="replace")
+            symbols += _re.findall(r"(?m)^class\s+([A-Za-z0-9_]+)", src)
+            symbols += _re.findall(r"(?m)^def\s+([a-z][A-Za-z0-9_]*)", src)
         for path in checks:
-            if path.exists() and mod_name in path.read_text():
-                return True
+            if not path.exists():
+                continue
+            txt = path.read_text(encoding="utf-8", errors="replace")
+            for sym in symbols:
+                if len(sym) >= 4 and _re.search(r"\b" + _re.escape(sym) + r"\b", txt):
+                    return True
         return False

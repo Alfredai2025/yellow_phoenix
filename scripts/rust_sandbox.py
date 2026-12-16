@@ -263,6 +263,49 @@ def _splice_fn_blocks(orig_code: str, blocks: list):
 
 
 
+
+def _rust_api_map(orig_files: dict, max_chars: int = 7500) -> str:
+    """0-token exact Rust type/signature map: `use` imports + ALL struct/enum fields + fn signatures.
+    Prevents LLM guessing field names / method signatures on large files."""
+    out = []
+    for rel, code in orig_files.items():
+        out.append(f"=== {rel} ===")
+        uses = re.findall(r"(?m)^(?:pub\s+)?use\s+[^;]+;", code)
+        if uses:
+            out.append("IMPORTS:\n" + "\n".join(uses[:35]))
+        # Struct / enum / trait / type definitions (brace-matched so EVERY field is visible)
+        for m in re.finditer(r"(?m)^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z0-9_]+)[^{;]*\{", code):
+            start = m.start()
+            bpos = code.find("{", m.start(), m.end())
+            depth, i = 0, bpos
+            while i < len(code):
+                if code[i] == "{":
+                    depth += 1
+                elif code[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        i += 1
+                        break
+                i += 1
+            block = code[start:i]
+            out.append(block[:1800] + ("\n// ...truncated..." if len(block) > 1800 else ""))
+        for m in re.finditer(r"(?m)^(?:pub(?:\([^)]*\))?\s+)?type\s+[A-Za-z0-9_]+[^;]+;", code):
+            out.append(m.group(0))
+        # All fn signatures (top-level + impl methods), header only
+        sigs = []
+        for m in re.finditer(r'(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:async\s+)?fn\s+[A-Za-z0-9_]+', code):
+            end = code.find("{", m.start())
+            semi = code.find(";", m.start())
+            stop = min(x for x in (end, semi) if x != -1) if (end != -1 or semi != -1) else m.end() + 120
+            sig = " ".join(code[m.start():stop].split())
+            if len(sig) < 400 and sig not in sigs:
+                sigs.append(sig)
+        if sigs:
+            out.append("FN SIGNATURES:\n" + "\n".join(sigs[:70]))
+    txt = "\n".join(out)
+    return txt[:max_chars] + ("\n// ...api map capped..." if len(txt) > max_chars else "")
+
+
 def _existing_fn_names(orig: str, limit: int = 90) -> list:
     """Exact function names in a Rust file (top-level + impl blocks) for REPLACE_FN targeting."""
     names = []
@@ -415,8 +458,10 @@ def draft_patch(card: dict, plan: dict = None):
         excerpts = "\n\n".join(
             f"=== TARGET FILE: {rel} ===\n" + _excerpt_for_card(orig_files[rel], card, budget=per_budget, extra_fn=need_fn)
             for rel in targets)
+        api_map = _rust_api_map(orig_files)
         payload = ("MECHANISM CARD + EXPERIMENT PLAN:\n" + json.dumps(brief, ensure_ascii=False)
-                   + rules + "\n\n=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n"
+                   + rules + "\n\n=== EXACT RUST API MAP (USE THESE EXACT STRUCT FIELDS & SIGNATURES) ===\n"
+                   + api_map + "\n\n=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n"
                    + caller_ctx + "\n\n" + excerpts)
         if fmt_retry:
             payload += ("\n\nFORMAT ERROR IN YOUR PREVIOUS ANSWER: unified diffs / prose are REJECTED on this large file. "
@@ -452,6 +497,7 @@ def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
         f"Your previous Rust patch failed `cargo check`. Fix ONLY the compile errors.\n"
         f"Mechanism goal: {card.get('name')} — {str(card.get('mechanism', ''))[:350]}\n"
         f"COMPILER DIAGNOSTICS (tail):\n{err[-3500:]}\n\n"
+        f"=== EXACT RUST API MAP (ORIGINAL STRUCT FIELDS & SIGNATURES) ===\n{_rust_api_map({rel: (ROOT / rel).read_text(encoding='utf-8') for rel in files if (ROOT / rel).exists()})}\n\n"
         f"=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n{caller_ctx}\n\n{excerpts}\n\n"
         + (f"Output ONLY `REPLACE_FN: <existing_fn_name>` and/or `APPEND_CODE:` blocks (```rust fences). "
          f"UNIFIED DIFFS ARE FORBIDDEN on this large file. Valid REPLACE_FN targets: "

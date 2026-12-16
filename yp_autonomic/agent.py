@@ -76,7 +76,9 @@ class AutonomicAgent:
         self.holographic_memory = HolographicMemory()
         self.semantic_memory = SemanticMemory()  # wire-1: library context for every finding
         # HOLOGRAPHIC INJECTION: load all paper hashes into cascade
-        if self.holographic_memory._active and self.holographic_memory._ptr:
+        if os.environ.get("YP_HOLO_BOOT_INJECT", "0") != "1":
+            logger.info("[Holo] Boot 1.27M-hash injection DISABLED by default (YP_HOLO_BOOT_INJECT=0; 11.7%% R@10 audit + 5-min boot waste)")
+        elif self.holographic_memory._active and self.holographic_memory._ptr:
             try:
                 import numpy as np
                 from pathlib import Path
