@@ -29,6 +29,12 @@ class EncoderDriftSensor(Sensor):
         self._latency_threshold_ms = 15.0
         self._null_score_emitted = False
 
+    def _log_null_score_once(self, reason: str) -> None:
+        """Log a null-score reason once per sense() run."""
+        if not self._null_score_emitted:
+            logger.warning("encoder_drift null score: %s", reason)
+            self._null_score_emitted = True
+
     def sense(self) -> List[Dict[str, Any]]:
         self._null_score_emitted = False
         findings = []
@@ -107,6 +113,7 @@ class EncoderDriftSensor(Sensor):
             if n < min_samples:
                 drift = 0.0
                 verdict = f"soft-unknown (n<{min_samples})"
+                self._log_null_score_once(f"insufficient samples (n={n} < {min_samples})")
             else:
                 if n > sample_size:
                     indices = random.sample(range(n), sample_size)
@@ -134,9 +141,11 @@ class EncoderDriftSensor(Sensor):
                 if all_sims:
                     mean_cosine = sum(all_sims) / len(all_sims)
                     drift = 1.0 - mean_cosine
+                    verdict = "drifting" if drift > drift_threshold else "stable"
                 else:
                     drift = 0.0
-                verdict = "drifting" if drift > drift_threshold else "stable"
+                    verdict = "unknown"
+                    self._log_null_score_once("no valid similarity scores computed")
 
             message = f"encoder_drift: drift={drift:.4f} (n={n}, verdict={verdict})"
             findings.append({
