@@ -29,8 +29,8 @@ class RuleBasedCortex:
 
     SENSOR_ACTION_MAP = {
         ("dummy", "dummy_check"): "notify",
-        ("system_hygiene", "stale_pid"): "clean",
-        ("system_hygiene", "temp_bloat"): "clean",
+        ("system_hygiene", "stale_pid"): "notify",
+        ("system_hygiene", "temp_bloat"): "notify",
         ("database_health", "wal_bloat"): "consolidate",
         ("database_health", "corruption"): "heal",
         ("database_health", "db_bloat"): "consolidate",
@@ -38,10 +38,10 @@ class RuleBasedCortex:
         ("service_health", "hnsw_corrupt"): "heal",
         ("service_health", "api_unresponsive"): "restart",
         ("resource_pressure", "memory_critical"): "notify",
-        ("resource_pressure", "disk_critical"): "clean_disk",
-        ("resource_pressure", "disk_pressure"): "clean_disk",
-        ("disk_pressure", "disk_critical"): "clean_disk",
-        ("disk_pressure", "disk_pressure"): "clean_disk",
+        ("resource_pressure", "disk_critical"): "notify",
+        ("resource_pressure", "disk_pressure"): "notify",
+        ("disk_pressure", "disk_critical"): "notify",
+        ("disk_pressure", "disk_pressure"): "notify",
         ("memory_leak", "python_rss_high"): "notify",
         ("encoder_drift", "hash_quality_drop"): "retrain_model",
         ("encoder_drift", "embedding_shift"): "notify",
@@ -73,8 +73,6 @@ class RuleBasedCortex:
 
     SAFE_AUTO_ACTIONS = {
         ("dummy", "dummy_check", "notify"),
-        ("system_hygiene", "stale_pid", "clean"),
-        ("system_hygiene", "temp_bloat", "clean"),
         ("database_health", "wal_bloat", "consolidate"),
         ("database_health", "db_bloat", "consolidate"),
         ("database_health", "schema_missing", "repair_schema"),
@@ -85,10 +83,6 @@ class RuleBasedCortex:
         ("service_health", "api_unresponsive", "restart"),
         ("service_health", "hnsw_stale", "rebuild_hnsw"),
         ("query_load", "high_qps", "throttle"),
-        ("resource_pressure", "disk_critical", "clean_disk"),
-        ("resource_pressure", "disk_pressure", "clean_disk"),
-        ("disk_pressure", "disk_critical", "clean_disk"),
-        ("disk_pressure", "disk_pressure", "clean_disk"),
     }
 
     NEVER_AUTO_ACTIONS = {

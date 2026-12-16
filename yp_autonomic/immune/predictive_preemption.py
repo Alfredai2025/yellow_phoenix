@@ -130,7 +130,7 @@ class PredictivePreemption:
             "oom_risk": "release_memory",
             "api_timeout": "restart",
             "error_rate": "restart",
-            "disk_pressure": "clean_disk",
+            "disk_pressure": "notify",
             # Real sensor names -> direct action
             "service_health": "notify",
             "wiring_health": "restart_bridge",

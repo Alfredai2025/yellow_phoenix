@@ -53,6 +53,14 @@ class Court:
         target = getattr(decision, "target", "unknown")
         context = getattr(decision, "context", {}) or {}
 
+        # 2026-12-16 Option C (user ruling: "Turn clean_disk auto-run OFF completely — manual cleanup by me + you only"):
+        # Hard-block ALL autonomous file-cleanup actions at the Court boundary, regardless of caller
+        # (RuleBasedCortex, PredictivePreemption, or direct Decision construction).
+        if action_type in ("clean_disk", "clean"):
+            self.block_count += 1
+            logger.warning(f"[COURT] MANUAL-ONLY BLOCK: {action_type} on {target} denied (Option C: human cleanup only)")
+            return Verdict(False, f"Option C manual-only: '{action_type}' blocked (human cleanup only)", 0.0)
+
         # Repeat breaker: deny if the latest 5 ledger entries for this action/target
         # are all failures — cuts failure loops at the gate.
         if _repeat_breaker(action_type, target):
