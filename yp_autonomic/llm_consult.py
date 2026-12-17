@@ -426,12 +426,12 @@ OR_FREE_DAILY_CAP = int(os.environ.get("YP_OPENROUTER_FREE_DAILY_CAP", "48"))
 OR_TIMEOUT_S = float(os.environ.get("YP_OPENROUTER_TIMEOUT_S", "150"))
 
 _OR_FREE_PREFERRED = [
-    "z-ai/glm-5.3:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "google/gemma-4-31b-it:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "recursive/flint-v1.1:free",
     "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "z-ai/glm-5.3:free",
+    "recursive/flint-v1.1:free",
     "nvidia/nemotron-3.5-super-vl:free",
     "~z-ai/glm-latest:free",
     "~recursive/flint-latest:free",
@@ -646,32 +646,56 @@ def _try_openrouter(prompt_class: str, payload: str, max_models: int = 4):
     now = time.time()
     today_utc = time.strftime("%Y-%m-%d", time.gmtime(now))
     last_err = None
+    cat_by_id = {m.get("id"): m for m in _or_catalog() if isinstance(m, dict)}
     for model, is_free in pool[:max_models]:
-        body = json.dumps({
+        rmeta = (cat_by_id.get(model) or {}).get("reasoning") or {}
+        r_mandatory = bool(rmeta.get("mandatory", False))
+        # Reasoning models need headroom so thinking never starves the final answer (content: null).
+        max_toks = MAX_TOKENS[prompt_class] + (2048 if (r_mandatory or rmeta.get("default_enabled")) else 0)
+        max_toks = min(max_toks, 8192)
+        req_obj = {
             "model": model,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPTS[prompt_class]},
                 {"role": "user", "content": payload},
             ],
-            "max_tokens": MAX_TOKENS[prompt_class],
+            "max_tokens": max_toks,
             "temperature": 0.2,
             "usage": {"include": True},
-        }).encode()
+        }
+        if not r_mandatory and "reasoning" in ((cat_by_id.get(model) or {}).get("supported_parameters") or []):
+            req_obj["reasoning"] = {"enabled": False}
         t0 = time.monotonic()
         try:
-            req = urllib.request.Request(
-                OPENROUTER_API_URL, data=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer " + key,
-                    "HTTP-Referer": "https://github.com/Alfredai2025/yellow_phoenix",
-                    "X-Title": "YellowPhoenix-Organism",
-                })
-            with urllib.request.urlopen(req, timeout=20 if prompt_class == "ping" else OR_TIMEOUT_S) as resp:
-                data = json.loads(resp.read())
-            content = data["choices"][0]["message"]["content"]
-            if not content or not str(content).strip():
-                raise ValueError("empty completion")
+            for _param_retry in (0, 1):
+                body = json.dumps(req_obj).encode()
+                try:
+                    req = urllib.request.Request(
+                        OPENROUTER_API_URL, data=body,
+                        headers={
+                            "Content-Type": "application/json",
+                            "Authorization": "Bearer " + key,
+                            "HTTP-Referer": "https://github.com/Alfredai2025/yellow_phoenix",
+                            "X-Title": "YellowPhoenix-Organism",
+                        })
+                    with urllib.request.urlopen(req, timeout=20 if prompt_class == "ping" else OR_TIMEOUT_S) as resp:
+                        data = json.loads(resp.read())
+                    msg = data["choices"][0]["message"]
+                    raw_c = msg.get("content")
+                    if isinstance(raw_c, list):
+                        content = "".join(str(p.get("text", "")) for p in raw_c if isinstance(p, dict))
+                    else:
+                        content = raw_c
+                    if not content or not str(content).strip():
+                        raise ValueError("empty completion")
+                    break
+                except urllib.error.HTTPError as e:
+                    if e.code == 400 and _param_retry == 0 and "reasoning" in req_obj:
+                        # Provider mandates reasoning despite catalog metadata -> retry once without the flag + headroom
+                        req_obj.pop("reasoning", None)
+                        req_obj["max_tokens"] = min(req_obj["max_tokens"] + 2048, 8192)
+                        continue
+                    raise
             lat = time.monotonic() - t0
             usage = data.get("usage", {}) or {}
             cost = usage.get("cost")
@@ -720,8 +744,10 @@ def _try_openrouter(prompt_class: str, payload: str, max_models: int = 4):
                 cd = 3600.0
                 _or_alert_once("auth", "⚠️ Yellow OpenRouter key rejected",
                                f"OpenRouter returned HTTP {code} — check ~/.alfred_secrets/openrouter key.")
-            elif code in (400, 404, 422):
+            elif code in (404, 422):
                 cd = 24 * 3600.0  # retired/unavailable model id -> skip for a day
+            elif code == 400:
+                cd = 3600.0
             else:
                 cd = 60.0
             _or_state_update(lambda st: {**st, "cooldowns": {**st.get("cooldowns", {}), model: now + cd}})
