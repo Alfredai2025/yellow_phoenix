@@ -52,13 +52,17 @@ class GrowthSensor(Sensor):
 
     def _load_state(self):
         """Load previously learned types from disk."""
-        if GROWTH_STATE_PATH.exists():
-            try:
+        try:
+            if GROWTH_STATE_PATH.exists():
                 state = json.loads(GROWTH_STATE_PATH.read_text())
                 learned = set(state.get("learned_types", []))
                 self.known.update(learned)
-            except Exception:
-                pass
+            else:
+                self._save_state()
+                logger.info("growth: soft-unknown (no baseline)")
+        except Exception:
+            self._save_state()
+            logger.info("growth: soft-unknown (no baseline)")
 
     def _save_state(self):
         """Persist learned types to disk."""
