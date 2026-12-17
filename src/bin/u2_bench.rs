@@ -65,7 +65,7 @@ unsafe fn plane_score_avx512(p0: &[u8], p1: &[u8], q0: &[u8; 16], q1: &[u8; 16])
         let x = _mm512_castsi512_si128(_mm512_xor_si512(vp, vq));
         let pc = _mm512_add_epi8(
             _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_castsi128_si512(x), lo)),
-            _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_castsi128_si512(_mm512_srli_epi16(x, 4)), lo)),
+            _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_castsi128_si512(_mm_srli_epi16(x, 4)), lo)),
         );
         // sum 64 u8 lanes of the 128-bit region via _mm_sad_epu8
         let sad = _mm_sad_epu8(_mm512_castsi512_si128(pc), _mm_setzero_si128());
@@ -74,7 +74,7 @@ unsafe fn plane_score_avx512(p0: &[u8], p1: &[u8], q0: &[u8; 16], q1: &[u8; 16])
         sum = _mm512_add_epi64(sum, _mm512_castsi128_si512(_mm_set_epi64x(t[1], t[0])));
     }
     let mut out = [0u64; 8];
-    _mm512_storeu_si512(out.as_mut_ptr() as *mut i64, sum);
+    _mm512_storeu_si512(out.as_mut_ptr() as *mut __m512i, sum);
     out.iter().sum::<u64>() as u32
 }
 
