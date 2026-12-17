@@ -12,8 +12,9 @@ def _repeat_breaker(action_type: str, target: str) -> bool:
     try:
         import os as _os
         import sqlite3 as _sq
-        _db = _os.path.abspath(_os.path.join(
-            _os.path.dirname(__file__), "..", "..", "data", "yp_autonomic.db"))
+        _base = _os.environ.get("YP_BASE_DIR") or _os.path.abspath(_os.path.join(
+            _os.path.dirname(__file__), "..", ".."))
+        _db = _os.path.join(_base, "data", "yp_autonomic.db")
         _con = _sq.connect("file:" + _db + "?mode=ro", uri=True)
         try:
             rows = _con.execute(
@@ -82,8 +83,9 @@ class Court:
                 # suppressed loudly after 3 refusals in 7 days — stop re-litigating.
                 try:
                     import os as _os, sqlite3 as _sq, time as _t
-                    _db = _os.path.abspath(_os.path.join(
-                        _os.path.dirname(__file__), "..", "..", "data", "yp_autonomic.db"))
+                    _base = _os.environ.get("YP_BASE_DIR") or _os.path.abspath(_os.path.join(
+                        _os.path.dirname(__file__), "..", ".."))
+                    _db = _os.path.join(_base, "data", "yp_autonomic.db")
                     _con = _sq.connect("file:" + _db + "?mode=ro", uri=True)
                     _since = _t.strftime("%Y-%m-%d %H:%M:%S", _t.gmtime(_t.time() - 7 * 86400))
                     _n = _con.execute(

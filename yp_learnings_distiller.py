@@ -9,11 +9,12 @@ Idempotent upsert by pattern_hash. get_learning() starts finding wisdom immediat
 """
 import hashlib
 import json
+import os
 import sqlite3
 import time
 from pathlib import Path
 
-BASE = Path("/root/yellow_phoenix")
+BASE = Path(os.getenv("YP_BASE_DIR", "/root/yellow_phoenix"))
 DB = BASE / "data" / "yp_autonomic.db"
 LOG = BASE / "logs" / "learnings_distiller.log"
 
@@ -35,14 +36,43 @@ def main():
                MAX(a.timestamp) AS last_attempt
         FROM actions a LEFT JOIN events e ON e.id = a.event_id
         WHERE a.action_type IS NOT NULL AND a.action_type != ''
-          -- 2026-12-01 fix-chart: gate vetoes ("lacks evidence", denied) are the
-          -- immune system WORKING, not action failures — exclude from stats
-          AND a.approved_by != 'denied'
-          AND (a.error IS NULL OR a.error NOT LIKE '%lacks evidence%')        GROUP BY e.sensor, e.category, a.action_type
+          -- 2026-12-17 Wave 2C (3-outcome grading): BRAKE_BLOCKED rows are the
+          -- immune system WORKING (neutral), never EXECUTED_FAIL. Exclude all gate
+          -- vetoes so success_rate reflects ONLY real actuator executions.
+          AND a.approved_by NOT IN ('denied', 'learned_skip')
+          AND (
+              a.error IS NULL OR (
+                  a.error NOT LIKE '%lacks evidence%'
+                  AND a.error NOT LIKE 'Circuit:%'
+                  AND a.error NOT LIKE 'Global circuit:%'
+                  AND a.error NOT LIKE 'Governor veto:%'
+                  AND a.error NOT LIKE 'Governor escalation:%'
+                  AND a.error NOT LIKE 'Blocked by meta-review%'
+                  AND a.error NOT LIKE 'Sandbox rejected:%'
+                  AND a.error NOT LIKE 'court: repeat_breaker%'
+                  AND a.error NOT LIKE 'wolf-suppressed:%'
+                  AND a.error NOT LIKE 'Option C manual-only:%'
+                  AND a.error NOT LIKE 'Destructive action%'
+                  AND a.error NOT LIKE 'Restart blocked for non-critical%'
+                  AND a.error NOT LIKE 'HIGH severity requires%'
+                  AND a.error NOT LIKE 'Decision confidence too low%'
+                  AND a.error NOT LIKE 'Sensor % has % recent failures'
+              )
+          )
+        GROUP BY e.sensor, e.category, a.action_type
         HAVING attempts >= 1
         """
     ).fetchall()
     ro.close()
+
+    ro2 = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    brake_blocked = ro2.execute(
+        "SELECT COUNT(*) FROM actions WHERE approved_by IN ('denied', 'learned_skip') "
+        "OR error LIKE 'Circuit:%' OR error LIKE 'Global circuit:%' OR error LIKE 'Governor %' "
+        "OR error LIKE '%lacks evidence%' OR error LIKE 'court: repeat_breaker%' "
+        "OR error LIKE 'Blocked by meta-review%' OR error LIKE 'Sandbox rejected:%'"
+    ).fetchone()[0]
+    ro2.close()
 
     rw = sqlite3.connect(str(DB), timeout=30)
     written = 0
@@ -95,7 +125,7 @@ def main():
     rw.commit()
     total = rw.execute("SELECT COUNT(*) FROM learnings").fetchone()[0]
     rw.close()
-    say(f"distilled {written} patterns (+{camp_written} campaign levers); learnings table now holds {total} rows")
+    say(f"distilled {written} patterns (+{camp_written} campaign levers); learnings table now holds {total} rows; brake_blocked excluded={brake_blocked}")
 
 
 if __name__ == "__main__":

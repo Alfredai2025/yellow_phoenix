@@ -4,6 +4,7 @@ SQLite-based event + action log with simplified RBAC.
 """
 import os
 import json
+import hashlib
 import logging
 import sqlite3
 import threading
@@ -366,11 +367,19 @@ class AutonomicMemory:
             logger.warning(f"Autonomic DB size: {size_mb:.1f} MB — consider maintenance")
         return size_mb
 
+    @staticmethod
+    def learning_key(sensor: str, category: str, action_type: str) -> str:
+        """Canonical distiller key: sha256('sensor:category:action_type')[:32]."""
+        raw = f"{sensor}:{category}:{action_type}"
+        return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
     def get_learning(self, sensor: str, category: str, action_type: str) -> Optional[Dict]:
         pattern = f"{sensor}:{category}:{action_type}"
+        ph = self.learning_key(sensor, category, action_type)
         with _lock, _get_conn() as conn:
             row = conn.execute(
-                "SELECT * FROM learnings WHERE pattern_hash = ?", (pattern,)
+                "SELECT * FROM learnings WHERE pattern_hash IN (?, ?) ORDER BY (pattern_hash = ?) DESC LIMIT 1",
+                (ph, pattern, ph),
             ).fetchone()
             return dict(row) if row else None
 

@@ -123,6 +123,14 @@ class AutonomicAgent:
         self.court = Court(self.enterprise)
         self.causal = DynamicCausalEngine()
         self.predictor = CausalPredictivePreemption(self.causal, self.enterprise)
+        if os.environ.get("YP_CAUSAL_PERSIST", "1") == "1":
+            try:
+                from yp_autonomic import predictor_persist as _pp
+                _loaded = _pp.load_web(self.causal, self.predictor)
+                if _loaded.get("loaded"):
+                    logger.info(f"[CausalPersist] boot loaded {_loaded.get('links', 0)} links (+{_loaded.get('history_added', 0)} preempt history)")
+            except Exception as _pe:
+                logger.warning(f"[CausalPersist] boot load skipped: {_pe}")
 
         self._last_sensor_run: Dict[str, float] = {}
         self._shutdown_event = threading.Event()
@@ -257,15 +265,38 @@ class AutonomicAgent:
                 for p in self.predictor.predict():
                     logger.info(f"[PREEMPT] {p['reason']} -> {p['type']} on {p['target']}")
                     from yp_autonomic.cortex.decision import Decision
+                    _cat = p.get("category") or p["reading"].get("category") or "preempt"
+                    _sev = p["reading"].get("severity", "HIGH")
+                    # Wave 2B: record/reuse a real (24h-deduplicated) event so actions join
+                    # to their true sensor:category instead of event_id=0 -> unknown:unknown.
+                    _ev_id = 0
+                    try:
+                        _ev_id = self.memory.record_event(AutonomicEvent(
+                            sensor=p["source_sensor"],
+                            severity=_sev,
+                            category=_cat,
+                            finding={
+                                "type": f"preempt:{p['type']}:{p['target']}",
+                                "target": p["target"],
+                                "sensor": p["source_sensor"],
+                                "category": _cat,
+                                "severity": _sev,
+                                "message": p["reason"],
+                            },
+                        ))
+                    except Exception as _ee:
+                        logger.debug(f"[PREEMPT] event log skipped: {_ee}")
                     dummy = Decision(
-                        event_id=0,
+                        event_id=_ev_id,
                         action_type=p["type"],
                         target=p["target"],
                         reasoning=p["reason"],
                         approved_by="auto",
                         auto_execute=True,
                         context={
-                            "severity": p["reading"].get("severity", "HIGH"),
+                            "severity": _sev,
+                            "category": _cat,
+                            "preempt": True,
                             "confidence": p["confidence"],
                             "rag_context": "",
                             "sensor": p["source_sensor"],
@@ -445,6 +476,14 @@ class AutonomicAgent:
             or (isinstance(target, str) and target.startswith("yp-") and target.endswith(".service"))
         )
 
+    def _record_brake(self, ctx: dict, action_type: str, target: str):
+        """Wave 2D: a gate refusal is BRAKE_BLOCKED (immune system working), never EXECUTED_FAIL."""
+        if isinstance(ctx, dict) and ctx.get("preempt") and getattr(self, "predictor", None):
+            self.predictor.record(
+                {"type": action_type, "target": target, "sensor": ctx.get("sensor", "unknown")},
+                False, outcome="BRAKE_BLOCKED",
+            )
+
     def _execute_decision(self, decision):
         action_type = decision.action_type
         target = decision.target
@@ -474,6 +513,7 @@ class AutonomicAgent:
                 logger.warning(f"🌊 GLOBAL CIRCUIT: {g_reason} — refusing {action_type} on {target}")
                 self._note_refusal(action_type, _bkey_target, g_reason)
                 self.memory.record_action(decision.event_id, action_type, target, "denied", False, g_reason)
+                self._record_brake(_ctx, action_type, target)
                 return
 
         finding = decision.context if hasattr(decision, "context") else {}
@@ -482,11 +522,13 @@ class AutonomicAgent:
             logger.warning(f"🔮 Governor VETOED {action_type} on {target}: {gov.reasoning}")
             self._note_refusal(action_type, _bkey_target, f"Governor veto: {gov.reasoning}")
             self.memory.record_action(decision.event_id, action_type, target, "denied", False, f"Governor veto: {gov.reasoning}")
+            self._record_brake(_ctx, action_type, target)
             return
         elif gov.verdict == "escalate":
             logger.warning(f"🔮 Governor ESCALATED {action_type} on {target}: {gov.reasoning}")
             self._note_refusal(action_type, _bkey_target, f"Governor escalation: {gov.reasoning}")
             self.memory.record_action(decision.event_id, action_type, target, "human", False, f"Governor escalation: {gov.reasoning}")
+            self._record_brake(_ctx, action_type, target)
             return
 
         if action_type not in ("none", "notify"):
@@ -494,6 +536,7 @@ class AutonomicAgent:
             if not allowed:
                 self._note_refusal(action_type, _bkey_target, "Blocked by meta-review")
                 self.memory.record_action(decision.event_id, action_type, target, "denied", False, "Blocked by meta-review")
+                self._record_brake(_ctx, action_type, target)
                 return
             if review.get("findings"):
                 decision.context = dict(decision.context)
@@ -506,13 +549,16 @@ class AutonomicAgent:
             with self.memory._get_conn() as _c:
                 _ev = _c.execute("SELECT sensor, category FROM events WHERE id=?",
                                  (getattr(decision, "event_id", None),)).fetchone()
-            if _ev:
-                _lrn = self.memory.get_learning(_ev[0], _ev[1], action_type)
+            _sen = _ev[0] if _ev else _ctx.get("sensor")
+            _cat = _ev[1] if _ev else _ctx.get("category", "preempt")
+            if _sen:
+                _lrn = self.memory.get_learning(_sen, _cat, action_type)
                 if _lrn and (_lrn.get("attempts") or 0) >= 20 and (_lrn.get("success_rate") or 0) < 0.1:
-                    logger.info(f"  \u292b learned avoidance: {action_type} on {_ev[0]} "
+                    logger.info(f"  \u292b learned avoidance: {action_type} on {_sen} "
                                 f"(success {_lrn['success_rate']:.0%} over {_lrn['attempts']} tries)")
                     self.memory.record_action(getattr(decision, "event_id", 0), action_type,
                                               target, "learned_skip", True, "learned avoidance")
+                    self._record_brake(_ctx, action_type, target)
                     return
         except Exception:
             pass
@@ -579,6 +625,7 @@ class AutonomicAgent:
             logger.warning(f"Circuit breaker blocked {action_type}/{target}: {cb_reason}")
             self._note_refusal(action_type, _bkey_target, cb_reason)
             self.memory.record_action(decision.event_id, action_type, target, decision.approved_by, False, cb_reason)
+            self._record_brake(_ctx, action_type, target)
             return
 
         # ── COURT VALIDATION GATE ──
@@ -588,8 +635,9 @@ class AutonomicAgent:
                 logger.warning(f"  ⚖ COURT BLOCKED: {verdict.reason}")
                 self._note_refusal(action_type, _bkey_target, verdict.reason)
                 self.memory.record_action(
-                    decision.event_id, action_type, target, decision.approved_by, False, verdict.reason
+                    decision.event_id, action_type, target, "denied", False, verdict.reason
                 )
+                self._record_brake(_ctx, action_type, target)
                 return
 
         result = None
@@ -625,7 +673,16 @@ class AutonomicAgent:
                 "sensor": decision.context.get("sensor", "unknown"),
             }
             grade = grade_action(action_for_grade, fb_result)
+            if not fb_result.get("success", False):
+                # Wave 2D: an executed-and-failed action is EXECUTED_FAIL, never an 'A'.
+                grade = "F"
             sensor_name = decision.context.get("sensor", "unknown")
+            if _ctx.get("preempt") and hasattr(self, "predictor") and self.predictor:
+                self.predictor.record(
+                    {"type": action_type, "target": target, "sensor": sensor_name},
+                    bool(fb_result.get("success", False)),
+                    outcome="VERIFIED_OK" if fb_result.get("success", False) else "EXECUTED_FAIL",
+                )
             if hasattr(self, "enterprise") and self.enterprise:
                 self.enterprise.update_sensor_score(sensor_name, grade)
                 if grade in ("D", "F"):
@@ -1018,6 +1075,13 @@ class AutonomicAgent:
                 except Exception as e:
                     logger.warning(f"DB size check failed: {e}")
 
+            if self._cycle_count % 180 == 0 and self._cycle_count > 0 and os.environ.get("YP_CAUSAL_PERSIST", "1") == "1":
+                try:
+                    from yp_autonomic import predictor_persist as _pp
+                    _pp.export_web(self.causal, self.predictor)
+                except Exception as _pe:
+                    logger.debug(f"[CausalPersist] periodic export skipped: {_pe}")
+
             if self._cycle_count % 180 == 0 and self._cycle_count > 0:
                 try:
                     db_actuator = self.actuators.get("database")
@@ -1055,6 +1119,12 @@ class AutonomicAgent:
         self._reflex_arc.stop()
         self._disk_pressure.stop()
         self._remove_pid()
+        if os.environ.get("YP_CAUSAL_PERSIST", "1") == "1":
+            try:
+                from yp_autonomic import predictor_persist as _pp
+                _pp.export_web(self.causal, self.predictor)
+            except Exception as _pe:
+                logger.debug(f"[CausalPersist] shutdown export skipped: {_pe}")
         try:
             stats = self.memory.get_stats()
             logger.info(f"Session stats: {stats}")

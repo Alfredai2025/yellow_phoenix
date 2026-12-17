@@ -52,6 +52,7 @@ class DynamicCausalEngine:
         self.window_sec = window_sec
         self.events: deque = deque()
         self.links: Dict[str, CausalLink] = {}
+        self._awaiting: Dict[str, float] = {}  # link_key -> deadline epoch for outcome check
         for cause, effect, window in self.SEED_LINKS:
             key = f"{cause}→{effect}"
             self.links[key] = CausalLink(cause, effect, window)
@@ -61,6 +62,12 @@ class DynamicCausalEngine:
         event = dict(event)
         event["_t"] = time.time()
         sensor = event.get("sensor", "unknown")
+
+        # A confirmed downstream arrival resolves any pending prediction (learn() scores the hit).
+        for key in [k for k, link in self.links.items()
+                    if k in self._awaiting and link.effect_sensor == sensor]:
+            self._awaiting.pop(key, None)
+        self._check_misses(event["_t"])
 
         # Cross-sensor links: every prior different sensor is a potential cause
         for prior in self.events:
@@ -116,12 +123,25 @@ class DynamicCausalEngine:
         link.record(happened=True)
         logger.debug(f"Causal learn: {key} score={link.score():.2f}")
 
+    def _check_misses(self, now: float):
+        """Any prediction whose window expired without its effect arriving is a miss."""
+        for key, deadline in list(self._awaiting.items()):
+            if now >= deadline:
+                link = self.links.get(key)
+                if link is not None:
+                    link.record(happened=False)
+                self._awaiting.pop(key, None)
+
     def predict_next(self, sensor: str, min_score: float = 0.3) -> List[str]:
-        """Return likely downstream effects for a sensor."""
+        """Return likely downstream effects for a sensor and arm miss-tracking deadlines."""
+        now = time.time()
+        self._check_misses(now)
         effects = []
         for key, link in self.links.items():
             if link.cause_sensor == sensor and link.score() >= min_score:
                 effects.append(f"{link.effect_sensor} (score={link.score():.2f})")
+                if key not in self._awaiting:
+                    self._awaiting[key] = now + min(link.max_window_sec, self.window_sec)
         return effects
 
     def update(self):

@@ -433,6 +433,11 @@ def draft_patch(card: dict, plan: dict = None):
             "custom_test_required": plan.get("custom_test"),
             "invariants": plan.get("invariants"),
         }
+        # 2026-12-17 recall-wire (user "add it"): forward planner's past-mistake recall to code-writer
+        if plan.get("recalled_context"):
+            brief["experiment_plan"]["past_similar_experiments_and_errors"] = str(plan["recalled_context"])[:800]
+        if plan.get("not_a_grave_because"):
+            brief["experiment_plan"]["why_not_a_repeat"] = str(plan["not_a_grave_because"])[:300]
     large = True  # 2026-12-17: fn-only REPLACE_FN/APPEND_CODE enforced on ALL campaign Rust files
     fn_list = "\n".join(f"  {rel}: " + ", ".join(_existing_fn_names(orig_files[rel])) for rel in targets)
     rules = (
@@ -866,6 +871,11 @@ def draft_patch_stacked(card: dict, plan: dict, n: int = 4):
     fn_names = ", ".join(f"{rel}: {', '.join(_existing_fn_names(orig_files[rel], 40))}" for rel in targets)
     brief = {"name": card.get("name"), "rival": card.get("rival"), "mechanism": str(card.get("mechanism", ""))[:700],
              "invariants": str(card.get("invariants", ""))[:350], "custom_test": (plan or {}).get("custom_test", "")}
+    # 2026-12-17 recall-wire (user "add it"): stacked generator also sees past mistakes + non-repeat proof
+    if plan and plan.get("recalled_context"):
+        brief["past_similar_experiments_and_errors"] = str(plan["recalled_context"])[:800]
+    if plan and plan.get("not_a_grave_because"):
+        brief["why_not_a_repeat"] = str(plan["not_a_grave_because"])[:300]
     ex_block = f"\n\nVERIFIED RUST EXEMPLAR (match style; do NOT copy its fn name):\n```rust\n{ex}\n```" if ex else ""
     base_prompt = (
         "TASK:\n" + json.dumps(brief, ensure_ascii=False)

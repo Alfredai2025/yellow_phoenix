@@ -37,30 +37,32 @@ class PredictivePreemption:
         }
 
     def _decay_wiring_health_edges(self):
-        """Decay or drop wiring_health causal edges stuck at score 1.00."""
-        if not self.causal or not hasattr(self.causal, 'edges'):
+        """Decay wiring_health causal links stuck at score 1.00 with no misses.
+
+        DynamicCausalEngine stores CausalLink objects in `.links` (never `.edges`).
+        Outcome-based: halve accumulated hits so score relaxes toward 0.5 unless
+        fresh confirmations arrive, instead of snapping confidence to 0.
+        """
+        links = getattr(self.causal, "links", None) if self.causal else None
+        if not isinstance(links, dict):
             return
-        edges = self.causal.edges
-        if not isinstance(edges, dict):
-            return
-        for edge_id, edge_data in edges.items():
-            # Identify edges that target wiring_health
-            target = edge_data.get('target', edge_data.get('effect', ''))
-            if 'wiring_health' not in target:
+        for key, link in links.items():
+            effect = getattr(link, "effect_sensor", "")
+            if "wiring_health" not in effect:
                 continue
-            score = edge_data.get('score', 0.0)
-            if score == 1.0:
-                count = self._wiring_stuck_counts.get(edge_id, 0) + 1
-                self._wiring_stuck_counts[edge_id] = count
+            if link.score() == 1.0 and link.hits > 0:
+                count = self._wiring_stuck_counts.get(key, 0) + 1
+                self._wiring_stuck_counts[key] = count
                 if count >= self.wiring_decay_threshold:
-                    edge_data['score'] = 0.0
+                    link.hits = max(1, link.hits // 2)
+                    link.misses += 1
                     logger.warning(
-                        "Decayed wiring_health edge %s (stuck at 1.0 for %d evaluations)",
-                        edge_id, count
+                        "Decayed wiring_health link %s (score 1.0 for %d checks) -> %.2f",
+                        key, count, link.score(),
                     )
-                    self._wiring_stuck_counts[edge_id] = 0
+                    self._wiring_stuck_counts[key] = 0
             else:
-                self._wiring_stuck_counts[edge_id] = 0
+                self._wiring_stuck_counts[key] = 0
 
     def predict(self) -> List[dict]:
         """Return list of pre-emptive actions recommended now."""
@@ -103,6 +105,7 @@ class PredictivePreemption:
                             "target": effect_name,
                             "reason": f"Predicted {effect_name} from {sensor_name} (score={score:.2f})",
                             "source_sensor": sensor_name,
+                            "category": reading.get("category") or "preempt",
                             "confidence": min(score + 0.15, 0.95),
                             "reading": reading,
                         })
@@ -121,6 +124,7 @@ class PredictivePreemption:
                             "target": "admin",
                             "reason": f"{sensor_name} has {fails} recent failures",
                             "source_sensor": sensor_name,
+                            "category": reading.get("category") or "failure_trend",
                             "confidence": 0.65,
                             "reading": reading,
                         })
@@ -161,20 +165,29 @@ class PredictivePreemption:
         }
         return mapping.get(effect)
 
-    def record(self, action: dict, success: bool):
+    def record(self, action: dict, success: bool, outcome: Optional[str] = None):
+        """Record a 3-outcome preemption result: VERIFIED_OK / EXECUTED_FAIL / BRAKE_BLOCKED."""
+        if outcome is None:
+            outcome = "VERIFIED_OK" if success else "EXECUTED_FAIL"
         self._preempt_history.append({
             "ts": time.time(),
             "action": action,
-            "success": success,
+            "success": bool(success) if outcome != "BRAKE_BLOCKED" else None,
+            "outcome": outcome,
         })
-        logger.info(f"Pre-empt record: {action['type']} on {action['target']} = {'OK' if success else 'FAIL'}")
+        logger.info(f"Pre-empt record: {action['type']} on {action['target']} = {outcome}")
 
     def stats(self) -> dict:
         total = len(self._preempt_history)
-        if total == 0:
-            return {"total": 0, "success_rate": 0.0}
-        ok = sum(1 for h in self._preempt_history if h["success"])
-        return {"total": total, "success_rate": ok / total}
+        executed = [h for h in self._preempt_history if h.get("outcome", "VERIFIED_OK" if h.get("success") else "EXECUTED_FAIL") != "BRAKE_BLOCKED"]
+        blocked = total - len(executed)
+        ok = sum(1 for h in executed if h["success"])
+        return {
+            "total": total,
+            "executed": len(executed),
+            "blocked": blocked,
+            "success_rate": (ok / len(executed)) if executed else 0.0,
+        }
 
 
 # Compatibility alias for importers that want a distinct new predictor.
