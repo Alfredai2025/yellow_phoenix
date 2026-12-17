@@ -44,7 +44,7 @@ def audit_python():
                                 _guarded_lines.add(getattr(_n, "lineno", -1))
                 for node in ast.walk(tree):
                     mod = None
-                    if node.lineno in _guarded_lines:
+                    if getattr(node, "lineno", -1) in _guarded_lines:
                         continue
                     if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("yp_autonomic"):
                         mod = node.module

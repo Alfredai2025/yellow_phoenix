@@ -238,7 +238,7 @@ def main():
                 "what": "F2 (live): predictive_preemption.py is missing _decay_wiring_health_edges — stuck 1.0 wiring_health edges can loop",
                 "count_7d": None, "hint": "restore _decay_wiring_health_edges in yp_autonomic/immune/predictive_preemption.py",
             })
-        if "database_health": "restart" in pp_src:
+        if '"database_health": "restart"' in pp_src:
             problems.append({
                 "kind": "work_order",
                 "what": "Fix-A regression (live): predictive_preemption maps database_health -> restart (sensor is not a systemd unit)",
@@ -246,17 +246,17 @@ def main():
             })
         mem_src = (BASE / "yp_autonomic" / "memory.py").read_text()
         ce = mem_src.split("def can_execute", 1)[1].split("def ", 1)[0] if "def can_execute" in mem_src else ""
-        if ce and "datetime(now" not in ce:
+        if ce and "datetime(" + chr(39) + "now" + chr(39) not in ce:
             problems.append({
                 "kind": "work_order",
                 "what": "F3 (live): memory.can_execute is not using SQLite datetime(now, ...) cutoffs against CURRENT_TIMESTAMP",
                 "count_7d": None, "hint": "use SQLite-side datetime(now, -1 hour) in yp_autonomic/memory.py::can_execute",
             })
         proc_src = (BASE / "yp_autonomic" / "actuators" / "process.py").read_text()
-        if pkill, -f, flask_api.py in proc_src:
+        if '["pkill", "-f", "flask_api.py"]' in proc_src:
             problems.append({
                 "kind": "work_order",
-                "what": "Fix-A regression (live): process.py still pkills flask_api.py instead of ",
+                "what": "Fix-A regression (live): process.py still pkills flask_api.py instead of systemctl restart yp-portal.service",
                 "count_7d": None, "hint": "restart yp-portal.service via systemctl + verify :5001/health",
             })
     except Exception as _e:

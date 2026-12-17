@@ -96,8 +96,8 @@ class ProcessActuator(Actuator):
                     return {"success": False, "error": f"systemctl restart {unit} rc={r.returncode}: {r.stderr[:160]}", "before_state": before, "after_state": after}
                 import urllib.request
                 healthy = False
-                for _ in range(15):
-                    time.sleep(1)
+                for _ in range(30):
+                    time.sleep(2)
                     try:
                         with urllib.request.urlopen("http://127.0.0.1:5001/health", timeout=2) as resp:
                             if resp.status == 200:
@@ -108,7 +108,7 @@ class ProcessActuator(Actuator):
                 after = {"service": unit, "health_200": healthy}
                 if healthy:
                     return {"success": True, "before_state": before, "after_state": after}
-                return {"success": False, "error": f"{unit} restarted but :5001/health not 200 after 15s", "before_state": before, "after_state": after}
+                return {"success": False, "error": f"{unit} restarted but :5001/health not 200 after 60s", "before_state": before, "after_state": after}
             except Exception as e:
                 return {"success": False, "error": str(e), "before_state": before, "after_state": after}
 
