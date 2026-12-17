@@ -86,27 +86,42 @@ class ProcessActuator(Actuator):
         before = {"target": target, "status": "unknown"}
         after = {}
 
-        if target in ("flask_api:5001", "api_down", "api_unresponsive"):
+        # Fix A (2026-12-17): never pkill systemd-managed flask_api.py + spawn an unsupervised orphan.
+        # Restart via systemd (yp-portal.service owns flask_api.py on :5001) and verify /health == 200.
+        if target in ("flask_api:5001", "api_down", "api_unresponsive", "yp-portal", "yp-portal.service"):
             try:
-                subprocess.run(["pkill", "-f", "flask_api.py"], capture_output=True, text=True, timeout=5)
-                time.sleep(1)
-                flask_script = BASE_DIR / "scripts" / "flask_api.py"
-                if flask_script.exists():
-                    log_file = BASE_DIR / "logs" / "flask_api_restart.log"
-                    log_file.parent.mkdir(parents=True, exist_ok=True)
-                    proc = subprocess.Popen(
-                        [str(BASE_DIR / ".venv" / "bin" / "python3"), str(flask_script)],
-                        stdout=open(log_file, "a"),
-                        stderr=subprocess.STDOUT,
-                        cwd=str(BASE_DIR),
-                        start_new_session=True,
-                    )
-                    after = {"service": "flask_api", "pid": proc.pid, "log": str(log_file)}
+                unit = "yp-portal.service"
+                r = subprocess.run(["systemctl", "restart", unit], capture_output=True, text=True, timeout=30)
+                if r.returncode != 0:
+                    return {"success": False, "error": f"systemctl restart {unit} rc={r.returncode}: {r.stderr[:160]}", "before_state": before, "after_state": after}
+                import urllib.request
+                healthy = False
+                for _ in range(15):
+                    time.sleep(1)
+                    try:
+                        with urllib.request.urlopen("http://127.0.0.1:5001/health", timeout=2) as resp:
+                            if resp.status == 200:
+                                healthy = True
+                                break
+                    except Exception:
+                        pass
+                after = {"service": unit, "health_200": healthy}
+                if healthy:
                     return {"success": True, "before_state": before, "after_state": after}
-                else:
-                    return {"success": False, "error": f"Flask script not found: {flask_script}", "before_state": before, "after_state": after}
+                return {"success": False, "error": f"{unit} restarted but :5001/health not 200 after 15s", "before_state": before, "after_state": after}
             except Exception as e:
                 return {"success": False, "error": str(e), "before_state": before, "after_state": after}
+
+        # Fix A guard: generic yp-*.service restart via systemd; refuse sensor/no-op targets cleanly.
+        if target.startswith("yp-") and target.endswith(".service"):
+            try:
+                r = subprocess.run(["systemctl", "restart", target], capture_output=True, text=True, timeout=30)
+                ok = r.returncode == 0 and subprocess.run(["systemctl", "is-active", target], capture_output=True, text=True, timeout=5).stdout.strip() == "active"
+                return {"success": ok, "before_state": before, "after_state": {"unit": target, "active": ok}, **({} if ok else {"error": r.stderr[:160]})}
+            except Exception as e:
+                return {"success": False, "error": str(e), "before_state": before, "after_state": after}
+        if target != "yp_engine":
+            return {"success": False, "error": f"Refused restart on non-service target: {target}", "before_state": before, "after_state": after}
 
         if target == "yp_engine":
             try:

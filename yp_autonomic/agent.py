@@ -929,6 +929,18 @@ class AutonomicAgent:
                     except Exception as _ve:
                         logger.warning(f"[VinesGovernor] daily check launch failed: {_ve}")
 
+                # Fix C (2026-12-17): daily self-code compile/import audit (+ weekly Rust cargo check in isolated sandbox)
+                if os.environ.get("YP_SELF_CODE_AUDIT", "1") == "1":
+                    try:
+                        _audit_args = ["nice", "-n", "19", sys.executable, str(BASE_DIR / "scripts" / "self_code_audit.py")]
+                        if (self._cycle_count % (8640 * 7) == 0):
+                            _audit_args.append("--with-rust")
+                        subprocess.Popen(_audit_args, cwd=str(BASE_DIR),
+                                         stdout=open(BASE_DIR / "logs" / "self_code_audit.log", "a"),
+                                         stderr=subprocess.STDOUT, start_new_session=True)
+                    except Exception as _ae:
+                        logger.warning(f"[SelfCodeAudit] launch failed: {_ae}")
+
             if self._cycle_count % 2160 == 0:
                 try:
                     resolved = self.memory.aggressive_auto_resolve()

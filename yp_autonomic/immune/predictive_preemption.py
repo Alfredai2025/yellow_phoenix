@@ -87,6 +87,10 @@ class PredictivePreemption:
                         continue
 
                     action_type = self._map_effect_to_action(effect_name)
+                    # Fix A: never propose  on a sensor/effect name that is not a real service.
+                    _RESTARTABLE = ("flask_api:5001", "api_down", "api_unresponsive", "yp_engine")
+                    if action_type == "restart" and effect_name not in _RESTARTABLE and not (effect_name.startswith("yp-") and effect_name.endswith(".service")):
+                        action_type = "notify"
                     if action_type:
                         actions.append({
                             "type": action_type,
@@ -137,7 +141,7 @@ class PredictivePreemption:
             "resource_pressure": "release_memory",
             "query_load": "notify",
             "circuit_open": "restart",
-            "database_health": "restart",
+            "database_health": "notify",
             "predictor_health": "notify",
             "module_discovery": "notify",
             "growth_engine": "notify",

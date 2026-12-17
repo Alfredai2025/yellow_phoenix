@@ -228,28 +228,62 @@ def main():
     except Exception:
         pass  # orphan stays dormant until its data feeds exist — no harm
 
-    # 7) operator work orders (2026-12-03, user word 'Both'): diagnosed fixes
-    #    handed to the brain. Full evidence: data/diagnosis_wiring_health_20261203.md
-    problems.append({
-        "kind": "work_order",
-        "what": ("F2: vacuous repair loop — expire/decay the self-reinforcing "
-                 "*->wiring_health causal edges (score 1.00) that fire restart_bridge "
-                 "every cycle, and pass the finding's target (yp_bridge) through so "
-                 "REGISTRY.reset hits a real breaker instead of a no-op"),
-        "count_7d": None,
-        "hint": ("files: yp_autonomic/immune/predictive_preemption.py + decision/agent "
-                 "target plumbing; evidence: data/diagnosis_wiring_health_20261203.md (RC2)"),
-    })
-    problems.append({
-        "kind": "work_order",
-        "what": ("F3: court rate-limiter timestamp mismatch — can_execute compares "
-                 "datetime.now().isoformat() ('T' separator) against sqlite "
-                 "CURRENT_TIMESTAMP (space separator), so the 10/hour repair window "
-                 "undercounts (78 successes seen in one hour)"),
-        "count_7d": None,
-        "hint": ("files: yp_autonomic/cortex/court.py + memory.py; evidence: "
-                 "data/diagnosis_wiring_health_20261203.md (RC3)"),
-    })
+    # 7) LIVE code self-checks (2026-12-17 Fix B: replaced hardcoded Dec-3 F2/F3 strings,
+    #    which kept firing after both were fixed on Dec 3, with actual source verification).
+    try:
+        pp_src = (BASE / "yp_autonomic" / "immune" / "predictive_preemption.py").read_text()
+        if "def _decay_wiring_health_edges" not in pp_src:
+            problems.append({
+                "kind": "work_order",
+                "what": "F2 (live): predictive_preemption.py is missing _decay_wiring_health_edges — stuck 1.0 wiring_health edges can loop",
+                "count_7d": None, "hint": "restore _decay_wiring_health_edges in yp_autonomic/immune/predictive_preemption.py",
+            })
+        if "database_health": "restart" in pp_src:
+            problems.append({
+                "kind": "work_order",
+                "what": "Fix-A regression (live): predictive_preemption maps database_health -> restart (sensor is not a systemd unit)",
+                "count_7d": None, "hint": "map database_health -> notify in predictive_preemption.py",
+            })
+        mem_src = (BASE / "yp_autonomic" / "memory.py").read_text()
+        ce = mem_src.split("def can_execute", 1)[1].split("def ", 1)[0] if "def can_execute" in mem_src else ""
+        if ce and "datetime(now" not in ce:
+            problems.append({
+                "kind": "work_order",
+                "what": "F3 (live): memory.can_execute is not using SQLite datetime(now, ...) cutoffs against CURRENT_TIMESTAMP",
+                "count_7d": None, "hint": "use SQLite-side datetime(now, -1 hour) in yp_autonomic/memory.py::can_execute",
+            })
+        proc_src = (BASE / "yp_autonomic" / "actuators" / "process.py").read_text()
+        if pkill, -f, flask_api.py in proc_src:
+            problems.append({
+                "kind": "work_order",
+                "what": "Fix-A regression (live): process.py still pkills flask_api.py instead of ",
+                "count_7d": None, "hint": "restart yp-portal.service via systemctl + verify :5001/health",
+            })
+    except Exception as _e:
+        logger.warning(f"live wiring checks failed: {_e}")
+
+    # 8) Fix C feed (2026-12-17): surface daily self-code compile/import audit errors to the brain
+    try:
+        audit_p = BASE / "data" / "self_code_audit.json"
+        if audit_p.exists():
+            ad = json.loads(audit_p.read_text())
+            for err in (ad.get("py_errors") or [])[:10]:
+                problems.append({
+                    "kind": "code_audit",
+                    "what": f"Python self-audit: {err.get(file)}:{err.get(line)} — {err.get(error)}",
+                    "count_7d": None,
+                    "hint": "detected by scripts/self_code_audit.py",
+                })
+            rerr = (ad.get("rust") or {}).get("errors") or []
+            for line in rerr[:5]:
+                problems.append({
+                    "kind": "code_audit",
+                    "what": f"Rust self-audit: {line}",
+                    "count_7d": None,
+                    "hint": "detected by scripts/self_code_audit.py --with-rust",
+                })
+    except Exception:
+        pass
 
     problems.sort(key=lambda p: -(p["count_7d"] or 10 ** 6))
     doc = {"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

@@ -92,15 +92,42 @@ def load_ledger() -> list:
 
 
 def load_state() -> dict:
+    st = {}
     if STATE_PATH.exists():
         try:
-            return json.loads(STATE_PATH.read_text())
+            st = json.loads(STATE_PATH.read_text()) or {}
         except Exception:
-            pass
-    return {
-        "started_at": _now(), "rounds": 0, "wins": 0, "no_gains": 0, "fails": 0,
-        "tested_cards": [], "status": "initialized",
-    }
+            st = {}
+    if "wins" not in st or "fails" not in st:
+        # 2026-12-17: recover counters from append-only ledger.jsonl instead of resetting to 0
+        # (previously a missing/corrupt state.json caused _wake_organism() to overwrite counts with 0).
+        wins = fails = no_gains = 0
+        tested = []
+        ledger_p = CAMP_DIR / "ledger.jsonl"
+        if ledger_p.exists():
+            for ln in ledger_p.read_text().splitlines():
+                try:
+                    r = json.loads(ln)
+                except Exception:
+                    continue
+                v = str(r.get("campaign_verdict", "")).upper()
+                if v in ("WIN", "PASS"):
+                    wins += 1
+                elif v in ("NO-GAIN", "NO_GAIN"):
+                    no_gains += 1
+                elif v == "FAIL":
+                    fails += 1
+                cn = r.get("card_name")
+                if cn and cn not in tested:
+                    tested.append(cn)
+        st.update({
+            "started_at": st.get("started_at") or _now(),
+            "rounds": st.get("rounds", len(tested) // 3),
+            "wins": wins, "no_gains": no_gains, "fails": fails,
+            "tested_cards": tested,
+            "status": st.get("status") or "recovered_from_ledger",
+        })
+    return st
 
 
 def save_state(state: dict):
