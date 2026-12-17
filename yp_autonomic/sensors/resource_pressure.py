@@ -18,6 +18,8 @@ BASE_DIR = Path(os.getenv("YP_BASE_DIR", "/Users/mac/yellow_phoenix"))
 SIDECAR_DIR = BASE_DIR / "sidecars"
 ACCUMULATOR_SIDECAR = SIDECAR_DIR / "resource_pressure_accumulator.json"
 BREACH_COUNTER_SIDECAR = SIDECAR_DIR / "resource_pressure_breach_counter.json"
+PRESSURE_TREND_SIDECAR = SIDECAR_DIR / "resource_pressure_trend.json"
+TREND_WINDOW = 5
 
 
 class ResourcePressureSensor(Sensor):
@@ -61,6 +63,38 @@ class ResourcePressureSensor(Sensor):
         except Exception:
             return False
 
+    def _update_pressure_trend(self, reading: float) -> float:
+        """
+        Persist the last TREND_WINDOW pressure readings and compute the
+        least-squares slope of the trend. Returns None if insufficient data.
+        """
+        try:
+            readings = []
+            if PRESSURE_TREND_SIDECAR.exists():
+                data = json.loads(PRESSURE_TREND_SIDECAR.read_text())
+                if isinstance(data, list):
+                    readings = [float(x) for x in data]
+            readings.append(float(reading))
+            readings = readings[-TREND_WINDOW:]
+            PRESSURE_TREND_SIDECAR.parent.mkdir(parents=True, exist_ok=True)
+            PRESSURE_TREND_SIDECAR.write_text(json.dumps(readings))
+            if len(readings) < 2:
+                return None
+            n = len(readings)
+            x = list(range(n))
+            sum_x = sum(x)
+            sum_y = sum(readings)
+            sum_xy = sum(xi * yi for xi, yi in zip(x, readings))
+            sum_x2 = sum(xi * xi for xi in x)
+            denominator = n * sum_x2 - sum_x * sum_x
+            if denominator == 0:
+                return None
+            slope = (n * sum_xy - sum_x * sum_y) / denominator
+            return slope
+        except Exception as e:
+            logger.debug(f"Pressure trend update failed: {e}")
+            return None
+
     def sense(self) -> List[Dict[str, Any]]:
         # --- sustained-breach latch ---
         raw_findings = []
@@ -70,6 +104,11 @@ class ResourcePressureSensor(Sensor):
         raw_findings.extend(self._check_process_rss())
 
         reading = 1.0 if raw_findings else 0.0
+
+        # --- pressure-trend slope gate ---
+        slope = self._update_pressure_trend(reading)
+        if slope is not None:
+            logger.info(f"Pressure trend slope: {slope:.4f} (window={TREND_WINDOW})")
 
         breach_count = 0
         if BREACH_COUNTER_SIDECAR.exists():
@@ -100,6 +139,19 @@ class ResourcePressureSensor(Sensor):
                 "target": "latch",
                 "auto_fixable": False,
                 "breach_count": breach_count,
+            }]
+
+        # --- sustained breach: apply pressure-trend slope gate ---
+        if raw_findings and slope is not None and slope < 0:
+            logger.info("Pressure high but trend recovering (negative slope); suppressing alert.")
+            return [{
+                "severity": "OK",
+                "category": "resource",
+                "type": "pressure_trend_recovering",
+                "message": f"Pressure high but trend recovering (slope={slope:.4f})",
+                "target": "trend",
+                "auto_fixable": False,
+                "slope": round(slope, 4),
             }]
 
         # --- sustained breach: apply sibling-consensus gate ---
