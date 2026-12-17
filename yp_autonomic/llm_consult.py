@@ -412,6 +412,329 @@ def _vam_rust_wrap(prompt_class: str, payload: str):
         return None, lambda _content: None
 
 
+
+# ===================== OpenRouter rotation + failover (2026-12-17, user word) =====================
+OPENROUTER_KEY_FILE = Path("/root/.alfred_secrets/openrouter")
+OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+OPENROUTER_KEYINFO_URL = "https://openrouter.ai/api/v1/auth/key"
+OR_STATE_FILE = BASE_DIR / "data" / "openrouter_router_state.json"
+OR_MODELS_CACHE = BASE_DIR / "data" / "openrouter_models_cache.json"
+OR_ALERT_FILE = BASE_DIR / "data" / "openrouter_alert_state.json"
+OR_MIN_CREDIT_USD = float(os.environ.get("YP_OPENROUTER_MIN_CREDIT_USD", "0.25"))
+OR_FREE_DAILY_CAP = int(os.environ.get("YP_OPENROUTER_FREE_DAILY_CAP", "48"))
+OR_TIMEOUT_S = float(os.environ.get("YP_OPENROUTER_TIMEOUT_S", "150"))
+
+_OR_FREE_PREFERRED = [
+    "z-ai/glm-5.3:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-31b-it:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "recursive/flint-v1.1:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "~z-ai/glm-latest:free",
+    "~recursive/flint-latest:free",
+    "scaledown/toolcall:free",
+    "scaledown/toolcall-fast:free",
+]
+_OR_PAID_PREFERRED = [
+    "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek/deepseek-v4-flash",
+    "z-ai/glm-5.3-flash",
+    "qwen/qwen3.7-flash",
+    "openai/gpt-oss-120b",
+    "deepseek/deepseek-v4.1-flash",
+]
+_OR_PAID_CODER = [
+    "qwen/qwen3-coder-next",
+    "deepseek/deepseek-v3.2",
+    "qwen/qwen3-coder-30b-a3b-instruct",
+]
+_OR_KEYINFO_CACHE = {"ts": 0.0, "info": None}
+
+
+def _or_load_key() -> str:
+    if not OPENROUTER_KEY_FILE.exists():
+        return ""
+    txt = OPENROUTER_KEY_FILE.read_text().strip()
+    if "=" in txt:
+        return txt.split("=", 1)[1].strip().split()[0].strip("\"'")
+    return txt.split()[0].strip("\"'")
+
+
+def _or_state_update(fn):
+    """Atomic read-modify-write under flock so concurrent camp/brain/agent processes share cooldowns."""
+    import fcntl
+    OR_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = OR_STATE_FILE.with_suffix(".lock")
+    with open(lock_path, "w") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            st = json.loads(OR_STATE_FILE.read_text()) if OR_STATE_FILE.exists() else {}
+        except Exception:
+            st = {}
+        st.setdefault("rr", 0)
+        st.setdefault("cooldowns", {})
+        st.setdefault("free_day", "")
+        st.setdefault("free_count", 0)
+        out = fn(st)
+        if out is None:
+            out = st
+        assert isinstance(out, dict), "_or_state_update fn must return a dict"
+        tmp = OR_STATE_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(out, indent=1))
+        os.replace(tmp, OR_STATE_FILE)
+        return out
+
+
+def _or_state_read(fn):
+    """Pure read of router state (never writes the state file)."""
+    if not OR_STATE_FILE.exists():
+        return fn({"rr": 0, "cooldowns": {}, "free_day": "", "free_count": 0})
+    try:
+        st = json.loads(OR_STATE_FILE.read_text())
+        if not isinstance(st, dict):
+            st = {}
+    except Exception:
+        st = {}
+    st.setdefault("rr", 0)
+    st.setdefault("cooldowns", {})
+    st.setdefault("free_day", "")
+    st.setdefault("free_count", 0)
+    return fn(st)
+
+
+def _or_key_info() -> dict:
+    now = time.monotonic()
+    if _OR_KEYINFO_CACHE["info"] is not None and now - _OR_KEYINFO_CACHE["ts"] < 300:
+        return _OR_KEYINFO_CACHE["info"]
+    info = {"ok": False, "limit_remaining": None, "is_free_tier": False}
+    try:
+        req = urllib.request.Request(
+            OPENROUTER_KEYINFO_URL,
+            headers={"Authorization": "Bearer " + _or_load_key()},
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.loads(r.read()).get("data", {})
+        lr = d.get("limit_remaining", None)
+        info = {
+            "ok": True,
+            "limit_remaining": float(lr) if lr is not None else None,
+            "is_free_tier": bool(d.get("is_free_tier", False)),
+        }
+    except Exception:
+        pass
+    _OR_KEYINFO_CACHE.update({"ts": now, "info": info})
+    return info
+
+
+def _or_catalog() -> list:
+    now = time.time()
+    cached = None
+    if OR_MODELS_CACHE.exists():
+        try:
+            cached = json.loads(OR_MODELS_CACHE.read_text())
+            if now - float(cached.get("ts", 0)) < 6 * 3600:
+                return cached.get("models", [])
+        except Exception:
+            cached = None
+    try:
+        req = urllib.request.Request(OPENROUTER_MODELS_URL, headers={"User-Agent": "yp-llm-consult/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            models = json.loads(r.read()).get("data", [])
+        tmp = OR_MODELS_CACHE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"ts": now, "models": models}))
+        os.replace(tmp, OR_MODELS_CACHE)
+        return models
+    except Exception:
+        if cached:
+            return cached.get("models", [])
+        return []
+
+
+def _or_alert_once(kind: str, title: str, body: str):
+    today = time.strftime("%Y-%m-%d")
+    try:
+        st = json.loads(OR_ALERT_FILE.read_text()) if OR_ALERT_FILE.exists() else {}
+    except Exception:
+        st = {}
+    if st.get(kind) == today:
+        return
+    st[kind] = today
+    try:
+        OR_ALERT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        OR_ALERT_FILE.write_text(json.dumps(st))
+        import subprocess as _sp
+        _sp.Popen(["/root/yp_notify.sh", title, body],
+                  stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+
+def _or_candidate_models(prompt_class: str) -> list:
+    """Return ordered [(model_id, is_free), ...]: rotated healthy free lane + rotated healthy paid lane."""
+    now = time.time()
+    today_utc = time.strftime("%Y-%m-%d", time.gmtime(now))
+    info = _or_key_info()
+    cat = _or_catalog()
+    by_id = {m.get("id"): m for m in cat if isinstance(m, dict)}
+
+    free_ids = []
+    if by_id:
+        for mid, m in by_id.items():
+            if not mid.endswith(":free") or ":batch" in mid or ":tee" in mid:
+                continue
+            mod = str((m.get("architecture") or {}).get("modality", "text->text"))
+            if int(m.get("context_length", 0) or 0) >= 65536 and mod.startswith("text"):
+                free_ids.append(mid)
+    else:
+        free_ids = list(_OR_FREE_PREFERRED)
+
+    def _free_rank(mid):
+        return (_OR_FREE_PREFERRED.index(mid) if mid in _OR_FREE_PREFERRED else 999,
+                -int((by_id.get(mid) or {}).get("context_length", 0) or 0))
+    free_ids.sort(key=_free_rank)
+
+    paid_pref = list(_OR_PAID_PREFERRED)
+    if prompt_class in ("rust_patch", "mutation_design"):
+        paid_pref = list(_OR_PAID_CODER) + paid_pref
+    paid_ids = []
+    for mid in paid_pref:
+        if by_id and mid not in by_id:
+            continue
+        if by_id:
+            try:
+                pi = float((by_id[mid].get("pricing") or {}).get("prompt", 1)) * 1e6
+            except Exception:
+                continue
+            if pi <= 0 or pi > 0.35:
+                continue
+        paid_ids.append(mid)
+
+    def _rot(items, n):
+        if not items:
+            return []
+        n %= len(items)
+        return items[n:] + items[:n]
+
+    def _read(st):
+        cds = st.get("cooldowns", {})
+        free_ok = not (info.get("is_free_tier") and st.get("free_day") == today_utc
+                       and int(st.get("free_count", 0)) >= OR_FREE_DAILY_CAP)
+        lr = info.get("limit_remaining")
+        paid_ok = (lr is None) or (lr >= OR_MIN_CREDIT_USD)
+        if lr is not None and lr < OR_MIN_CREDIT_USD:
+            _or_alert_once("credit_floor", "⚠️ Yellow OpenRouter credit floor reached",
+                           f"OpenRouter remaining credit ${lr:.3f} < ${OR_MIN_CREDIT_USD:.2f} floor — paid lane paused; using free/local only.")
+        f_healthy = [m for m in free_ids if float(cds.get(m, 0)) <= now] if free_ok else []
+        p_healthy = [m for m in paid_ids if float(cds.get(m, 0)) <= now] if paid_ok else []
+        rr = int(st.get("rr", 0))
+        return ([(m, True) for m in _rot(f_healthy, rr)]
+                + [(m, False) for m in _rot(p_healthy, rr)])
+
+    return _or_state_read(_read)
+
+
+def _try_openrouter(prompt_class: str, payload: str, max_models: int = 4):
+    key = _or_load_key()
+    if not key:
+        return None, "no openrouter key"
+    pool = _or_candidate_models(prompt_class)
+    if not pool:
+        return None, "no healthy openrouter models (cooldowns/caps/credit floor)"
+    now = time.time()
+    today_utc = time.strftime("%Y-%m-%d", time.gmtime(now))
+    last_err = None
+    for model, is_free in pool[:max_models]:
+        body = json.dumps({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPTS[prompt_class]},
+                {"role": "user", "content": payload},
+            ],
+            "max_tokens": MAX_TOKENS[prompt_class],
+            "temperature": 0.2,
+            "usage": {"include": True},
+        }).encode()
+        t0 = time.monotonic()
+        try:
+            req = urllib.request.Request(
+                OPENROUTER_API_URL, data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + key,
+                    "HTTP-Referer": "https://github.com/Alfredai2025/yellow_phoenix",
+                    "X-Title": "YellowPhoenix-Organism",
+                })
+            with urllib.request.urlopen(req, timeout=20 if prompt_class == "ping" else OR_TIMEOUT_S) as resp:
+                data = json.loads(resp.read())
+            content = data["choices"][0]["message"]["content"]
+            if not content or not str(content).strip():
+                raise ValueError("empty completion")
+            lat = time.monotonic() - t0
+            usage = data.get("usage", {}) or {}
+            cost = usage.get("cost")
+            if is_free:
+                def _bump(st):
+                    if st.get("free_day") != today_utc:
+                        st["free_day"], st["free_count"] = today_utc, 0
+                    st["free_count"] = int(st.get("free_count", 0)) + 1
+                    st["rr"] = int(st.get("rr", 0)) + 1
+                    return st
+            else:
+                def _bump(st):
+                    st["rr"] = int(st.get("rr", 0)) + 1
+                    return st
+            _or_state_update(_bump)
+            _log_usage(prompt_class, model, "openrouter_free" if is_free else "openrouter_paid", usage, lat)
+            if cost is not None:
+                try:
+                    with TOKEN_LOG.open("a") as _f:
+                        _f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                             "class": prompt_class, "model": model,
+                                             "openrouter_cost_usd": float(cost)}) + "\n")
+                except Exception:
+                    pass
+            _blanket_observe(prompt_class, payload, "openrouter_free" if is_free else "openrouter_paid",
+                             lat, True, escalated=False)
+            return str(content), f"ok ({model})"
+        except urllib.error.HTTPError as e:
+            last_err = e
+            code = e.code
+            try:
+                retry_after = float(e.headers.get("Retry-After", "0") or 0)
+            except Exception:
+                retry_after = 0.0
+            if code == 429:
+                cd = min(max(retry_after, 60.0), 3600.0)
+                if is_free and ("day" in str(e.read()[:300]).lower() or retry_after > 3600):
+                    cd = 3600.0
+                    def _cap_free(st):
+                        st["free_day"], st["free_count"] = today_utc, OR_FREE_DAILY_CAP
+                        return st
+                    _or_state_update(_cap_free)
+            elif code == 402:
+                cd = 6 * 3600.0
+            elif code in (401, 403):
+                cd = 3600.0
+                _or_alert_once("auth", "⚠️ Yellow OpenRouter key rejected",
+                               f"OpenRouter returned HTTP {code} — check ~/.alfred_secrets/openrouter key.")
+            elif code in (400, 404, 422):
+                cd = 24 * 3600.0  # retired/unavailable model id -> skip for a day
+            else:
+                cd = 60.0
+            _or_state_update(lambda st: {**st, "cooldowns": {**st.get("cooldowns", {}), model: now + cd}})
+            continue  # INSTANT failover to next model — no sleep
+        except Exception as e:
+            last_err = e
+            _or_state_update(lambda st: {**st, "cooldowns": {**st.get("cooldowns", {}), model: now + 60.0}})
+            continue
+    _or_alert_once("exhausted", "⚠️ Yellow OpenRouter free models exhausted",
+                   f"OpenRouter had no healthy model for '{prompt_class}' (last error: {last_err}). Falling back to local :8088.")
+    return None, repr(last_err)
+
+
 def consult(prompt_class: str, payload: str) -> str:
     if prompt_class not in MODELS:
         raise ValueError(f"unknown prompt_class {prompt_class!r}; allowed: {sorted(MODELS)}")
@@ -452,7 +775,8 @@ def consult(prompt_class: str, payload: str) -> str:
         **EXTRA_BODY.get(prompt_class, {}),
     }).encode()
     last_err = None
-    for attempt in (1, 2, 3):
+    # 2026-12-17: 401/402/403 are permanent until topped up — fail over to OpenRouter IMMEDIATELY (no 60s sleep).
+    for attempt in (1, 2):
         t0 = time.monotonic()
         try:
             req = urllib.request.Request(
@@ -467,8 +791,27 @@ def consult(prompt_class: str, payload: str) -> str:
             _content = data["choices"][0]["message"]["content"]
             _vam_record(_content)
             return _content
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError, json.JSONDecodeError) as e:
+        except urllib.error.HTTPError as e:
             last_err = e
-            if attempt < 3:
-                time.sleep(20 * attempt)
-    raise RuntimeError(f"llm_consult {prompt_class} failed after 3 attempts: {last_err}")
+            if e.code in (401, 402, 403):
+                break
+            if attempt < 2:
+                time.sleep(5)
+        except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(5)
+    # OpenRouter rotation + instant per-model failover (free lane -> cheap paid lane under credit floor)
+    _or_text, _or_why = _try_openrouter(prompt_class, payload)
+    if _or_text is not None:
+        _vam_record(_or_text)
+        return _or_text
+    # Final safety net: local :8088 (if enabled & healthy)
+    if LOCAL_ENABLED and _local_healthy():
+        _loc = _try_local(prompt_class, payload)
+        if _loc is not None:
+            _vam_record(_loc)
+            return _loc
+    raise RuntimeError(
+        f"llm_consult {prompt_class} failed: siliconflow={last_err}; openrouter={_or_why}"
+    )
