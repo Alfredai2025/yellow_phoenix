@@ -41,7 +41,6 @@ class WiringHealthSensor(Sensor):
         self.failure_counts: Dict[str, int] = {}
         self.states: Dict[str, str] = {}  # HEALTHY, DEGRADED, DEAD, UNKNOWN
         self.manifest = self._load_manifest()
-        self._unknown_logged = False  # log only the first unknown reason per run
 
     def _load_manifest(self):
         try:
@@ -53,6 +52,7 @@ class WiringHealthSensor(Sensor):
 
     def sense(self) -> List[Dict[str, Any]]:
         findings = []
+        unknown_logged = False  # log only the first unknown reason per run
         for comp in self.manifest:
             name = comp["name"]
             breaker = REGISTRY.get(name)
@@ -104,9 +104,9 @@ class WiringHealthSensor(Sensor):
 
             if unknown:
                 # Log only the first unknown reason per run (early-exit dedup)
-                if not self._unknown_logged:
+                if not unknown_logged:
                     logger.info(f"Bridge {name} health unknown: {unknown_reason}")
-                    self._unknown_logged = True
+                    unknown_logged = True
                 self.states[name] = "UNKNOWN"
                 findings.append({
                     "severity": "INFO",
