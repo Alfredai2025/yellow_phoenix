@@ -136,6 +136,8 @@ class AutonomicAgent:
         self._skip_sensor_cycles = 0
         self._disabled_sensors: set = set()
         self._original_intervals: Dict[str, int] = {}
+        # 2026-12-17 anti-spam (user "go on 1-3"): (action, target) -> (reason_class, next_allowed_ts, strikes)
+        self._refusal_backoff: Dict[tuple, tuple] = {}
 
         self._write_pid()
 
@@ -411,9 +413,58 @@ class AutonomicAgent:
                 except Exception as e:
                     logger.error(f"Emergency halt failed: {e}")
 
+    @staticmethod
+    def _refusal_class(reason: str) -> str:
+        r = (reason or "").lower()
+        for tag in ("circuit", "repeat_breaker", "governor veto", "governor escalation",
+                    "court", "rbac", "meta-review", "sandbox rejected"):
+            if tag in r:
+                return tag
+        return r[:60]
+
+    def _in_refusal_backoff(self, action_type: str, target: str) -> bool:
+        ent = self._refusal_backoff.get((action_type, target))
+        return bool(ent and time.time() < ent[1])
+
+    def _note_refusal(self, action_type: str, target: str, reason: str):
+        key = (action_type, target)
+        sig = self._refusal_class(reason)
+        prev = self._refusal_backoff.get(key)
+        strikes = (prev[2] + 1) if (prev and prev[0] == sig) else 1
+        delay = min(600.0 * (2 ** min(strikes - 1, 4)), 7200.0)  # 10m -> 20m -> 40m -> 80m -> cap 2h
+        self._refusal_backoff[key] = (sig, time.time() + delay, strikes)
+
+    def _clear_refusal(self, action_type: str, target: str):
+        self._refusal_backoff.pop((action_type, target), None)
+
+    @staticmethod
+    def _is_valid_restart_target(target: str) -> bool:
+        # Mirrors actuators/process.py Fix A guard: never restart sensor/no-op names.
+        return (
+            target in ("flask_api:5001", "api_down", "api_unresponsive", "yp-portal", "yp-portal.service", "yp_engine")
+            or (isinstance(target, str) and target.startswith("yp-") and target.endswith(".service"))
+        )
+
     def _execute_decision(self, decision):
         action_type = decision.action_type
         target = decision.target
+
+        # 2026-12-17 anti-spam: downgrade restart on sensor/non-service names BEFORE they poison
+        # the restart/<sensor> circuit breaker (restart/database_health hit 971 circuit-blocks in 7d).
+        if action_type == "restart" and not self._is_valid_restart_target(target):
+            logger.info(f"[GUARD] restart on non-service target '{target}' downgraded to notify")
+            action_type = "notify"
+            decision.action_type = "notify"
+
+        # Suppress identical refused action/target during backoff WITHOUT writing another failed
+        # row into `actions` (which was re-feeding the 10/h circuit breaker + repeat_breaker every 10s).
+        # `notify` is keyed per source sensor and CRITICAL alerts always bypass backoff.
+        _ctx = decision.context if isinstance(getattr(decision, "context", None), dict) else {}
+        _bkey_target = f"{target}:{_ctx.get('sensor', '')}" if action_type == "notify" else target
+        if (action_type != "none" and _ctx.get("severity") != "CRITICAL"
+                and self._in_refusal_backoff(action_type, _bkey_target)):
+            logger.debug(f"[BACKOFF] Skipping refused {action_type} on {_bkey_target} (cooldown active)")
+            return
 
         # fluid-0b: global storm ceiling before anything else (notify/none exempt —
         # the operator alert channel must survive a storm; per-target breaker caps it)
@@ -421,6 +472,7 @@ class AutonomicAgent:
             g_ok, g_reason = self.memory.circuit_breaker.global_can_execute()
             if not g_ok:
                 logger.warning(f"🌊 GLOBAL CIRCUIT: {g_reason} — refusing {action_type} on {target}")
+                self._note_refusal(action_type, _bkey_target, g_reason)
                 self.memory.record_action(decision.event_id, action_type, target, "denied", False, g_reason)
                 return
 
@@ -428,16 +480,19 @@ class AutonomicAgent:
         gov = self.governor.govern_decision(action_type, target, finding)
         if gov.verdict == "veto":
             logger.warning(f"🔮 Governor VETOED {action_type} on {target}: {gov.reasoning}")
+            self._note_refusal(action_type, _bkey_target, f"Governor veto: {gov.reasoning}")
             self.memory.record_action(decision.event_id, action_type, target, "denied", False, f"Governor veto: {gov.reasoning}")
             return
         elif gov.verdict == "escalate":
             logger.warning(f"🔮 Governor ESCALATED {action_type} on {target}: {gov.reasoning}")
+            self._note_refusal(action_type, _bkey_target, f"Governor escalation: {gov.reasoning}")
             self.memory.record_action(decision.event_id, action_type, target, "human", False, f"Governor escalation: {gov.reasoning}")
             return
 
         if action_type not in ("none", "notify"):
             allowed, review = meta_review_decision(action_type, target, decision.reasoning)
             if not allowed:
+                self._note_refusal(action_type, _bkey_target, "Blocked by meta-review")
                 self.memory.record_action(decision.event_id, action_type, target, "denied", False, "Blocked by meta-review")
                 return
             if review.get("findings"):
@@ -475,6 +530,7 @@ class AutonomicAgent:
                 )
                 if not sandbox_result.get("success"):
                     logger.warning(f"[SANDBOX] Blocked {action_type}: {sandbox_result.get('error')}")
+                    self._note_refusal(action_type, _bkey_target, f"Sandbox rejected: {sandbox_result.get('error')}")
                     self.memory.record_action(
                         decision.event_id, action_type, target, decision.approved_by, False,
                         f"Sandbox rejected: {sandbox_result.get('error')}",
@@ -521,6 +577,7 @@ class AutonomicAgent:
         can_run, cb_reason = self.memory.circuit_breaker.can_execute(action_type, target)
         if not can_run:
             logger.warning(f"Circuit breaker blocked {action_type}/{target}: {cb_reason}")
+            self._note_refusal(action_type, _bkey_target, cb_reason)
             self.memory.record_action(decision.event_id, action_type, target, decision.approved_by, False, cb_reason)
             return
 
@@ -529,6 +586,7 @@ class AutonomicAgent:
             verdict = self.court.validate(decision)
             if not verdict.passed:
                 logger.warning(f"  ⚖ COURT BLOCKED: {verdict.reason}")
+                self._note_refusal(action_type, _bkey_target, verdict.reason)
                 self.memory.record_action(
                     decision.event_id, action_type, target, decision.approved_by, False, verdict.reason
                 )
@@ -547,12 +605,15 @@ class AutonomicAgent:
                 result.get("error", ""),
             )
             if success:
+                self._clear_refusal(action_type, _bkey_target)
                 logger.info(f"  ✓ Actuator {actuator_key} succeeded: {result.get('message', '')}")
             else:
+                self._note_refusal(action_type, _bkey_target, result.get("error", ""))
                 logger.warning(f"  ✗ Actuator {actuator_key} failed: {result.get('error', '')}")
         except Exception as e:
             exec_error = e
             logger.error(f"Actuator {actuator_key} raised exception: {e}")
+            self._note_refusal(action_type, _bkey_target, str(e))
             self.memory.record_action(decision.event_id, action_type, target, decision.approved_by, False, str(e))
 
         # ── FEEDBACK LOOP: grade the action and update sensor scores ──
@@ -876,14 +937,16 @@ class AutonomicAgent:
                 self._event_janitor()
 
                 # ── MUTATOR: generate proposals from fitness history ──
-                try:
-                    if not hasattr(self, '_mutator'):
-                        self._mutator = Mutator()
-                    proposals = self._mutator.generate_proposals()
-                    if proposals:
-                        print(f"[MUTATOR] Generated {len(proposals)} proposals")
-                except Exception as e:
-                    print(f"[MUTATOR] Error: {e}")
+                # 2026-12-17 (user "go on 1-3"): default OFF — Mutator only emits "# TODO" placeholder diffs.
+                if os.environ.get("YP_MUTATOR_ENABLED", "0") == "1":
+                    try:
+                        if not hasattr(self, '_mutator'):
+                            self._mutator = Mutator()
+                        proposals = self._mutator.generate_proposals()
+                        if proposals:
+                            print(f"[MUTATOR] Generated {len(proposals)} proposals")
+                    except Exception as e:
+                        print(f"[MUTATOR] Error: {e}")
 
                 # ── PREDICTOR: anticipatory suggestions ──
                 try:

@@ -1,6 +1,7 @@
 """PredictivePreemption — causal-aware failure prediction for the immune layer."""
 
 import logging
+import os
 import time
 from typing import Dict, List, Optional
 
@@ -20,6 +21,11 @@ class PredictivePreemption:
         self._preempt_history: List[dict] = []
         self._last_readings: Dict[str, dict] = {}
         self._wiring_stuck_counts: Dict[str, int] = {}
+        # 2026-12-17 anti-spam (user "go on 1-3"): a stuck failures>=2 state used to emit
+        # `notify/admin` EVERY 10s cycle (142 circuit-blocks/day). Alert on crossing / +step / cooldown.
+        self._failure_alert_state: Dict[str, tuple] = {}
+        self.failure_alert_cooldown_s = float(os.environ.get("YP_PREEMPT_ALERT_COOLDOWN_S", "21600"))
+        self.failure_alert_step = int(os.environ.get("YP_PREEMPT_ALERT_STEP", "5"))
 
     def ingest(self, sensor_name: str, reading: dict):
         """Store latest reading from a sensor."""
@@ -101,19 +107,25 @@ class PredictivePreemption:
                             "reading": reading,
                         })
 
-            # Enterprise failure trend
+            # Enterprise failure trend (edge-triggered + cooldown, never every 10s cycle)
             if self.enterprise and hasattr(self.enterprise, "state"):
                 scores = self.enterprise.state.get("sensor_scores", {})
                 sdata = scores.get(sensor_name, {})
-                if sdata.get("failures", 0) >= 2:
-                    actions.append({
-                        "type": "notify",
-                        "target": "admin",
-                        "reason": f"{sensor_name} has {sdata['failures']} recent failures",
-                        "source_sensor": sensor_name,
-                        "confidence": 0.65,
-                        "reading": reading,
-                    })
+                fails = int(sdata.get("failures", 0) or 0)
+                if fails >= 2:
+                    last_f, last_ts = self._failure_alert_state.get(sensor_name, (0, 0.0))
+                    if fails >= last_f + self.failure_alert_step or now - last_ts >= self.failure_alert_cooldown_s:
+                        self._failure_alert_state[sensor_name] = (fails, now)
+                        actions.append({
+                            "type": "notify",
+                            "target": "admin",
+                            "reason": f"{sensor_name} has {fails} recent failures",
+                            "source_sensor": sensor_name,
+                            "confidence": 0.65,
+                            "reading": reading,
+                        })
+                elif fails < 2:
+                    self._failure_alert_state.pop(sensor_name, None)
 
         # Deduplicate by (type, target)
         seen = set()

@@ -322,44 +322,54 @@ def _is_large_target(orig_files: dict) -> bool:
 
 
 def _extract_fn_blocks(raw: str) -> list:
-    """Parse `REPLACE_FN: <name>` / `APPEND_CODE:` blocks from LLM output."""
+    """Parse `REPLACE_FN: <name>` / `APPEND_CODE: [optional_rel_path]` blocks from LLM output.
+    Returns [(fn_name_or_None, body, declared_path_or_None)]."""
     blocks = []
-    pat = re.compile(r"(?m)^(REPLACE_FN:\s*([A-Za-z0-9_]+)|APPEND_CODE:[^\n]*)\s*\n(.*?)(?=^(?:REPLACE_FN:|APPEND_CODE:)|\Z)", re.S)
+    pat = re.compile(r"(?m)^(REPLACE_FN:\s*([A-Za-z0-9_./:-]+)|APPEND_CODE:[^\n]*)\s*\n(.*?)(?=^(?:REPLACE_FN:|APPEND_CODE:)|\Z)", re.S)
     for m in pat.finditer(raw.strip()):
         header, body = m.group(1), m.group(3).strip()
-        fn_name = m.group(2) if header.startswith("REPLACE_FN") else None
+        declared = None
+        if header.startswith("REPLACE_FN"):
+            spec = m.group(2)
+            if ":" in spec:
+                declared, fn_name = spec.rsplit(":", 1)
+            else:
+                fn_name = spec
+        else:
+            fn_name = None
+            arg = header[len("APPEND_CODE:"):].strip().strip("`")
+            if arg.endswith(".rs"):
+                declared = arg
         body = re.sub(r"^```(?:rust|rs)?\s*|\s*```$", "", body, flags=re.I | re.S).strip()
         if body:
-            blocks.append((fn_name, body))
+            blocks.append((fn_name, body, declared))
     return blocks
 
 
-def _apply_candidate_edit(orig_files: dict, raw: str, fn_only: bool = False):
-    """Accept EITHER function-level REPLACE_FN/APPEND_CODE blocks OR a unified diff (diffs refused if fn_only)."""
+def _splice_blocks_for_target(orig_files: dict, current_files: dict, blocks: list):
+    """Splice REPLACE_FN/APPEND_CODE blocks into the target file; refuse unknown target paths
+    (2026-12-17: previously `APPEND_CODE: src/bin/u2_bench.rs` was silently spliced into the primary file)."""
+    default_rel = next(iter(current_files))
+    for fn_name, _body, declared in blocks:
+        if declared and declared != default_rel:
+            if declared not in current_files:
+                return None, f"unknown target file {declared!r} in block header; this patch may ONLY edit {sorted(current_files)}"
+            return None, f"multi-file block targeting {declared!r} not allowed in single-target step (primary target: {default_rel})"
+    new_code, why = _splice_fn_blocks(current_files[default_rel], [(fn, body) for fn, body, _ in blocks])
+    if new_code is None:
+        return None, why
+    out = dict(current_files)
+    out[default_rel] = new_code
+    return out, "ok (fn-level)"
+
+
+def _apply_candidate_edit(orig_files: dict, raw: str, fn_only: bool = True):
+    """2026-12-17 (user \"go on 1-3\"): REPLACE_FN/APPEND_CODE ONLY on ALL campaign Rust files.
+    Unified diffs repeatedly failed `git apply` even on <400-line files (corrupt patch / line drift)."""
     blocks = _extract_fn_blocks(raw)
-    if not blocks and (fn_only or _is_large_target(orig_files)):
-        return None, "large-file guard: unified diffs are forbidden on >400-line Rust files; output REPLACE_FN/APPEND_CODE blocks only"
-    if blocks:
-        # Group blocks by target file (single-file REPLACE_FN applies to the primary target;
-        # `REPLACE_FN: <file>:<fn>` or APPEND_CODE: <file> supports multi-file)
-        by_file = {rel: [] for rel in orig_files}
-        default_rel = next(iter(orig_files))
-        for fn_name, body in blocks:
-            by_file[default_rel].append((fn_name, body))
-        out = {}
-        for rel, blks in by_file.items():
-            if not blks:
-                out[rel] = orig_files[rel]
-                continue
-            new_code, why = _splice_fn_blocks(orig_files[rel], blks)
-            if new_code is None:
-                return None, why
-            out[rel] = new_code
-        return out, "ok (fn-level)"
-    diff = extract_diff(raw)
-    if not diff:
-        return None, "LLM returned neither REPLACE_FN/APPEND_CODE blocks nor a unified diff"
-    return _apply_diff_multi(orig_files, diff)
+    if not blocks:
+        return None, "fn-only guard: unified diffs/prose are forbidden on ALL campaign Rust files; output REPLACE_FN: <existing_fn> and/or APPEND_CODE: blocks only"
+    return _splice_blocks_for_target(orig_files, orig_files, blocks)
 
 
 def _apply_diff_multi(base_files: dict, diff: str):
@@ -423,33 +433,26 @@ def draft_patch(card: dict, plan: dict = None):
             "custom_test_required": plan.get("custom_test"),
             "invariants": plan.get("invariants"),
         }
-    large = _is_large_target(orig_files)
+    large = True  # 2026-12-17: fn-only REPLACE_FN/APPEND_CODE enforced on ALL campaign Rust files
     fn_list = "\n".join(f"  {rel}: " + ", ".join(_existing_fn_names(orig_files[rel])) for rel in targets)
-    if large:
-        rules = (
-            f"\n\nPATCH RULES (STRICT — LARGE FILE >400 LINES: UNIFIED DIFFS ARE FORBIDDEN):\n"
-            f"Output ONLY one or more of these exact block headers (NO prose, NO ---/+++ /@@ diffs):\n"
-            f"REPLACE_FN: <exact_existing_fn_name>\n```rust\n<COMPLETE replacement function, from attrs/pub/unsafe fn ... to closing brace>\n```\n"
-            f"APPEND_CODE:\n```rust\n<NEW helper fns / new kernels / structs / #[cfg(test)] mod tests with your required custom #[test]>\n```\n"
-            f"CRITICAL: Use REPLACE_FN ONLY for names in EXISTING FUNCTIONS below. To ADD any NEW function (even a helper), "
-            f"you MUST put it inside APPEND_CODE — never REPLACE_FN a new name (it fails with 'target not found').\n"
-            f"EXISTING FUNCTIONS (the ONLY valid REPLACE_FN targets):\n{fn_list}\n"
-        )
-    else:
-        rules = (
-            f"\n\nPATCH RULES (two accepted formats):\n"
-            f"FORMAT 1 (PREFERRED for existing functions): output one or more blocks:\n"
-            f"REPLACE_FN: <exact_fn_name>\n```rust\n<COMPLETE new function, from attrs/pub/unsafe fn ... to closing brace>\n```\n"
-            f"APPEND_CODE:\n```rust\n<new helper fns / structs / #[cfg(test)] mod tests with your required custom #[test]>\n```\n"
-            f"FORMAT 2 (for multi-file edits): a unified diff (--- a/<path> / +++ b/<path>) with 3 lines of EXACT VERBATIM context.\n"
-        )
+    rules = (
+        f"\n\nPATCH RULES (STRICT — REPLACE_FN/APPEND_CODE ONLY; UNIFIED DIFFS ARE FORBIDDEN ON ALL FILES):\n"
+        f"Output ONLY one or more of these exact block headers (NO prose, NO ---/+++ /@@ diffs):\n"
+        f"REPLACE_FN: <exact_existing_fn_name>\n```rust\n<COMPLETE replacement function, from attrs/pub/unsafe fn ... to closing brace>\n```\n"
+        f"APPEND_CODE:\n```rust\n<NEW helper fns / new kernels / structs / #[cfg(test)] mod tests with your required custom #[test]>\n```\n"
+        f"CRITICAL: Use REPLACE_FN ONLY for names in EXISTING FUNCTIONS below. To ADD any NEW function (even a helper), "
+        f"you MUST put it inside APPEND_CODE — never REPLACE_FN a new name (it fails with 'target not found'). "
+        f"Do NOT put a file path on APPEND_CODE unless it is the exact target file.\n"
+        f"EXISTING FUNCTIONS (the ONLY valid REPLACE_FN targets):\n{fn_list}\n"
+    )
     rules += (
         f"Keep changes SMALL (<140 changed lines total). NEVER include [LINES ...] markers. "
         f"SIMD `unsafe` (std::arch/core::arch intrinsics, aligned loads/alloc) and `macro_rules!` ARE allowed; "
         f"std::process/fs/net/env, extern \"C\", asm!, libc, include_*! are FORBIDDEN. "
         f"YOU MUST INCLUDE the required custom #[test] function proving the mechanism's invariant. "
-        f"CRITICAL: `cargo check --bins` compiles ALL sibling binaries too — preserve every function signature "
-        f"used by EXTERNAL CALLERS below (or add a compatible wrapper / update all callers). "
+        f"CRITICAL: `cargo check --bins` compiles ALL sibling binaries too — NEVER edit sibling files/bins; "
+        f"keep every existing function signature used by EXTERNAL CALLERS backward-compatible "
+        f"(if you want a new signature, ADD a new wrapper via APPEND_CODE and keep the old function intact). "
         f"If a needed function is NOT shown above, output exactly: NEED_CONTEXT: <exact_function_name>."
     )
     caller_ctx = _caller_context(targets, orig_files)
@@ -472,13 +475,13 @@ def draft_patch(card: dict, plan: dict = None):
         if need and attempt == 0:
             need_fn = need.group(1)
             continue
-        if large and not _extract_fn_blocks(raw) and not raw.strip().startswith("CANNOT_PORT") and not fmt_retry:
+        if not _extract_fn_blocks(raw) and not raw.strip().startswith("CANNOT_PORT") and not fmt_retry:
             fmt_retry = True
             continue
         break
     if raw.strip().startswith("CANNOT_PORT"):
         return None, raw.strip()
-    new_files, why = _apply_candidate_edit(orig_files, raw)
+    new_files, why = _apply_candidate_edit(orig_files, raw, fn_only=True)
     if new_files is None:
         return None, why
     ok, why = _screen_files(orig_files, new_files)
@@ -487,27 +490,78 @@ def draft_patch(card: dict, plan: dict = None):
     return new_files, "ok"
 
 
+def _extract_rust_errors(err: str, max_chars: int = 5000) -> str:
+    """Extract real `error[EXXXX]: ...` blocks (with `--> file:line` + notes) from cargo output.
+    2026-12-17 root-cause fix: `cargo check --bins` prints hundreds of sibling warnings AFTER the
+    errors, so `err[-3500:]` / `err[-400:]` showed the LLM only trailing warnings (e.g.
+    ffi_core_hologram unused var) and hid the actual E0308/E0425 errors it needed to fix."""
+    if not err:
+        return "(no compiler output captured)"
+    lines = err.splitlines()
+    blocks, cur = [], []
+    in_error = False
+    for ln in lines:
+        if re.match(r"^error(?:\[E\d+\])?:", ln):
+            if in_error and cur:
+                blocks.append("\n".join(cur))
+            cur = [ln]
+            in_error = True
+        elif re.match(r"^(?:warning:|\s*Compiling\b|\s*Finished\b)", ln):
+            if in_error and cur:
+                blocks.append("\n".join(cur))
+            cur, in_error = [], False
+        elif in_error:
+            cur.append(ln)
+    if in_error and cur:
+        blocks.append("\n".join(cur))
+    # Drop cargo's final summary line from individual blocks; append it once at the end.
+    summary = ""
+    cleaned = []
+    for b in blocks:
+        bl = b.splitlines()
+        if bl[0].startswith("error: could not compile") or bl[0].startswith("error: aborting"):
+            summary = bl[0]
+            continue
+        cleaned.append(b)
+    if not cleaned:
+        # Fallback: no structured error header matched; show head (where errors appear) + summary.
+        head = "\n".join(lines[:80])
+        return (head + ("\n...\n" + summary if summary else ""))[:max_chars]
+    seen, out, used = set(), [], 0
+    for b in cleaned:
+        key = b.splitlines()[0] + "|" + (b.splitlines()[1] if len(b.splitlines()) > 1 else "")
+        if key in seen:
+            continue
+        seen.add(key)
+        if used + len(b) > max_chars - 120:
+            out.append(f"// ...{len(cleaned) - len(out)} more error block(s) truncated...")
+            break
+        out.append(b)
+        used += len(b) + 2
+    if summary:
+        out.append(summary)
+    return "\n\n".join(out)
+
+
 def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
-    """cgt_v2 ask_llm_to_fix pattern: feed compiler diagnostics back for a corrective diff."""
+    """cgt_v2 ask_llm_to_fix pattern: feed extracted compiler ERRORS (not trailing warnings) back."""
     excerpts = "\n\n".join(
         f"=== CURRENT BROKEN FILE: {rel} ===\n" + _excerpt_for_card(code, card, budget=max(14_000, 36_000 // len(files)))
         for rel, code in files.items())
     caller_ctx = _caller_context(list(files), {rel: (ROOT / rel).read_text(encoding="utf-8")
                                                for rel in files if (ROOT / rel).exists()})
     payload = (
-        f"Your previous Rust patch failed `cargo check`. Fix ONLY the compile errors.\n"
+        f"Your previous Rust patch failed `cargo check`. Fix ONLY the compile errors below.\n"
         f"Mechanism goal: {card.get('name')} — {str(card.get('mechanism', ''))[:350]}\n"
-        f"COMPILER DIAGNOSTICS (tail):\n{err[-3500:]}\n\n"
+        f"COMPILER ERRORS (extracted error[EXXXX] blocks with file/line spans; sibling warnings stripped):\n"
+        f"{_extract_rust_errors(err, max_chars=5000)}\n\n"
         f"=== EXACT RUST API MAP (ORIGINAL STRUCT FIELDS & SIGNATURES) ===\n{_rust_api_map({rel: (ROOT / rel).read_text(encoding='utf-8') for rel in files if (ROOT / rel).exists()})}\n\n"
         f"=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n{caller_ctx}\n\n{excerpts}\n\n"
-        + (f"Output ONLY `REPLACE_FN: <existing_fn_name>` and/or `APPEND_CODE:` blocks (```rust fences). "
-         f"UNIFIED DIFFS ARE FORBIDDEN on this large file. Valid REPLACE_FN targets: "
-         f"{', '.join(n for rel in files for n in _existing_fn_names((ROOT / rel).read_text(encoding='utf-8') if (ROOT / rel).exists() else ''))}. "
-         f"Put any NEW helper fns in APPEND_CODE. "
-         if _is_large_target(files) else
-         f"Output EITHER `REPLACE_FN: <fn_name>` + ```rust <complete new function> ``` blocks "
-         f"(PREFERRED — brace-matched, no line drift) OR a unified diff (--- a/<path> / +++ b/<path>) "
-         f"with 3 lines of EXACT VERBATIM context. ") +
+        f"Output ONLY `REPLACE_FN: <existing_fn_name>` and/or `APPEND_CODE:` blocks (```rust fences). "
+        f"UNIFIED DIFFS ARE FORBIDDEN on ALL files. Valid REPLACE_FN targets: "
+        f"{', '.join(n for rel in files for n in _existing_fn_names((ROOT / rel).read_text(encoding='utf-8') if (ROOT / rel).exists() else ''))}. "
+        f"Put any NEW helper fns in APPEND_CODE. NEVER edit sibling files/bins — restore any changed "
+        f"existing signature to its original signature above and add a NEW wrapper in APPEND_CODE if needed. "
         f"Keep it SMALL (<120 lines). "
         f"Preserve ALL #[test] functions (including the new custom test) and sibling-binary signatures. "
         f"No std::process/fs/net/env, extern \"C\", asm!, libc."
@@ -520,31 +574,78 @@ def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
 
 def _apply_fix_raw(orig_files: dict, current_files: dict, raw: str):
     blocks = _extract_fn_blocks(raw)
-    if not blocks and _is_large_target(orig_files):
-        return None, "large-file guard: fix must use REPLACE_FN/APPEND_CODE blocks, not a unified diff"
-    if blocks:
-        default_rel = next(iter(current_files))
-        by_file = {rel: [] for rel in current_files}
-        for fn_name, body in blocks:
-            by_file[default_rel].append((fn_name, body))
-        out = {}
-        for rel, blks in by_file.items():
-            if not blks:
-                out[rel] = current_files[rel]
-                continue
-            new_code, why = _splice_fn_blocks(current_files[rel], blks)
-            if new_code is None:
-                return None, why
-            out[rel] = new_code
-        return out, "ok (fn-fix)"
-    diff = extract_diff(raw)
-    if not diff:
-        return None, "fix returned neither REPLACE_FN nor unified diff"
-    return _apply_diff_multi(current_files, diff)
+    if not blocks:
+        return None, "fn-only guard: fix must use REPLACE_FN/APPEND_CODE blocks, not a unified diff"
+    out, why = _splice_blocks_for_target(orig_files, current_files, blocks)
+    if out is None:
+        return None, why
+    return out, "ok (fn-fix)"
+
+
+def _copy_crate_skeleton(sp: Path):
+    for item in ("Cargo.toml", "Cargo.lock", "build.rs"):
+        if (ROOT / item).exists():
+            shutil.copy2(ROOT / item, sp / item)
+    shutil.copytree(ROOT / "src", sp / "src",
+                    ignore=shutil.ignore_patterns("*.bak*", "*_new.rs", "*_patch.rs"))
+    for sub in ("benches", "examples"):
+        if (ROOT / sub).is_dir():
+            shutil.copytree(ROOT / sub, sp / sub)
+
+
+_ERR_FILE_RE = re.compile(r"-->\s+(src/[^\s:]+):\d+:\d+|^(src/[^\s:]+\.rs):\d+:\d+:\s*error", re.M)
+_BASELINE_BROKEN_CACHE = None
+
+
+def _cargo_error_blocks(text: str):
+    """Split cargo output into (file_path_or_None, error_block) pairs."""
+    blocks = _extract_rust_errors(text, max_chars=30000)
+    out = []
+    for b in blocks.split("\n\n"):
+        if not b.startswith("error"):
+            continue
+        m = _ERR_FILE_RE.search(b)
+        out.append(((m.group(1) or m.group(2)) if m else None, b))
+    return out
+
+
+def _baseline_broken_files(tb, env) -> set:
+    """Compute which files ALREADY fail `cargo check --release --bins --keep-going` on the pristine tree.
+    2026-12-17 root-cause find: src/bin/u2_bench.rs and src/bin/fused2b_bench.rs (unused since Nov 30)
+    have pre-existing AVX-512 E0308 errors, which made `--bins` fail EVERY candidate even with a perfect patch."""
+    global _BASELINE_BROKEN_CACHE
+    if _BASELINE_BROKEN_CACHE is not None:
+        return _BASELINE_BROKEN_CACHE
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="yp_rust_base_", dir=str(WORK_DIR)) as sdir:
+        _copy_crate_skeleton(Path(sdir))
+        rc, out, err = tb._spawn(["cargo", "check", "--release", "--bins", "--keep-going"],
+                                 cwd=sdir, env=env, timeout=300)
+        if rc == 0:
+            _BASELINE_BROKEN_CACHE = set()
+        else:
+            _BASELINE_BROKEN_CACHE = {fp for fp, _ in _cargo_error_blocks(err + "\n" + out) if fp}
+    return _BASELINE_BROKEN_CACHE
+
+
+def _new_candidate_errors(text: str, baseline_broken: set, target_files) -> str:
+    """Return ONLY errors introduced by the candidate (in target files or previously healthy files).
+    Empty string means the only failures are pre-existing baseline dead-bin errors."""
+    kept = []
+    for fp, block in _cargo_error_blocks(text):
+        if fp is None or fp in target_files or fp not in baseline_broken:
+            kept.append(block)
+    if not kept:
+        return ""
+    joined = "\n\n".join(kept)
+    summary = [ln for ln in text.splitlines() if ln.startswith("error: could not compile") or ln.startswith("error: aborting")]
+    if summary:
+        joined += "\n\n" + summary[-1]
+    return joined[:5000]
 
 
 def compile_with_retries(files: dict, card: dict, max_fixes: int = 3):
-    """Fast jailed `cargo check --release --bins` gate with up to 3 LLM compile-fix retries."""
+    """Fast jailed `cargo check --release --bins --keep-going` gate (baseline-aware) + up to 3 LLM fixes."""
     orig_files = {}
     for rel in files:
         p = ROOT / rel
@@ -552,26 +653,24 @@ def compile_with_retries(files: dict, card: dict, max_fixes: int = 3):
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     tb = RustSandboxTestbed()
     env = tb._cargo_env()
+    baseline_broken = _baseline_broken_files(tb, env)
     with tempfile.TemporaryDirectory(prefix="yp_rust_fix_", dir=str(WORK_DIR)) as sdir:
         sp = Path(sdir)
-        for item in ("Cargo.toml", "Cargo.lock", "build.rs"):
-            if (ROOT / item).exists():
-                shutil.copy2(ROOT / item, sp / item)
-        shutil.copytree(ROOT / "src", sp / "src",
-                        ignore=shutil.ignore_patterns("*.bak*", "*_new.rs", "*_patch.rs"))
-        for sub in ("benches", "examples"):
-            if (ROOT / sub).is_dir():
-                shutil.copytree(ROOT / sub, sp / sub)
+        _copy_crate_skeleton(sp)
         for rel, code in files.items():
             (sp / rel).parent.mkdir(parents=True, exist_ok=True)
             (sp / rel).write_text(code)
         last_err = ""
         for attempt in range(max_fixes + 1):
-            rc, out, err = tb._spawn(["cargo", "check", "--release", "--bins"],
+            rc, out, err = tb._spawn(["cargo", "check", "--release", "--bins", "--keep-going"],
                                      cwd=sdir, env=env, timeout=300)
             if rc == 0:
                 return files, f"ok (compile attempts={attempt + 1})", attempt + 1
-            last_err = (err + "\n" + out)[-3500:]
+            combined = err + "\n" + out
+            last_err = _new_candidate_errors(combined, baseline_broken, set(files.keys()))
+            if not last_err:
+                iso = ", ".join(sorted(baseline_broken)) or "none"
+                return files, f"ok (compile attempts={attempt + 1}; isolated pre-existing baseline errors: {iso})", attempt + 1
             if attempt >= max_fixes:
                 break
             fix_raw = ask_llm_to_fix_rust(files, last_err, card)
@@ -588,7 +687,8 @@ def compile_with_retries(files: dict, card: dict, max_fixes: int = 3):
             files = new_files
             for rel, code in files.items():
                 (sp / rel).write_text(code)
-        return None, f"compile failed after {attempt + 1} attempt(s): {last_err[-400:]}", attempt + 1
+        # Keep the HEAD of extracted errors (the actual error[EXXXX] lines), not the warning tail.
+        return None, f"compile failed after {attempt + 1} attempt(s): {last_err[:1800]}", attempt + 1
 
 
 
@@ -805,7 +905,7 @@ def draft_patch_stacked(card: dict, plan: dict, n: int = 4):
         # Hidden differential oracle on first replaced fn (if simple 2-slice kernel)
         oracle_ok, oracle_msg = True, "compile_and_custom_test_pass"
         for rel, code in checked.items():
-            for b_fn, _ in _extract_fn_blocks(raw):
+            for b_fn, _body, _decl in _extract_fn_blocks(raw):
                 if b_fn:
                     oracle_ok, oracle_msg = _differential_cargo_test(checked, rel, b_fn)
                     break
