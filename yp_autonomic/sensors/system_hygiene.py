@@ -87,7 +87,7 @@ class SystemHygieneSensor(Sensor):
                 self._ledger[h] = {
                     "suppressed": 0,
                     "first_seen": time.time(),
-                    "signature": (f.get("type"), f.get("target"), f.get("severity")),
+                    "signature": [f.get("type"), f.get("target"), f.get("severity")],
                 }
                 f["status"] = "new"
                 new_findings.append(f)
