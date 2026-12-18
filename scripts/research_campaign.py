@@ -233,9 +233,10 @@ def campaign_usage(since_ts: str) -> dict:
                 continue
             if r.get("ts", "") < since_ts:
                 continue
-            if r.get("provider", "cloud") == "local":
+            _prov = r.get("provider") or "cloud"
+            if _prov in ("local", "openrouter_free", "openrouter_paid"):
                 local_tokens += int(r.get("total_tokens", 0))
-                continue  # local tokens cost $0 and never count against cloud caps
+                continue  # local + OpenRouter (uncapped; $0 free / credit-floor-guarded) never consume SiliconFlow campaign caps
             pt, ct = int(r.get("prompt_tokens", 0)), int(r.get("completion_tokens", 0))
             tin, tout = PRICE_PER_M.get(r.get("model", ""), DEFAULT_PRICE)
             tokens += int(r.get("total_tokens", 0))

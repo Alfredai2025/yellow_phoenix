@@ -22,6 +22,7 @@ ONE gate for every LLM call the organism makes:
   to the returned text; the sandbox / Court / human gates are unchanged.
 """
 import json
+import logging
 import os
 import re
 import time
@@ -33,6 +34,7 @@ BASE_DIR = Path(os.environ.get("YP_BASE_DIR", "/root/yellow_phoenix"))
 KEY_FILE = Path("/root/.alfred_secrets/siliconflow")
 TOKEN_LOG = BASE_DIR / "logs" / "llm_consult_tokens.jsonl"
 API_URL = "https://api.siliconflow.com/v1/chat/completions"
+logger = logging.getLogger("yp.autonomic.llm_consult")
 
 MODELS = {
     "mutation_design": "deepseek-ai/DeepSeek-V4-Pro",
@@ -168,6 +170,12 @@ _HEALTH_CACHE = {"ts": 0.0, "ok": False}
 
 
 def _sum_tokens(since_prefix: str, local: bool) -> int:
+    """SiliconFlow tokens (local=False) or local :8088 tokens (local=True).
+
+    2026-12-18 user ruling: OpenRouter (openrouter_free / openrouter_paid) is UNCAPPED by
+    SiliconFlow's 2M/day & 10M/month token ceilings. SiliconFlow stays capped; OpenRouter is
+    governed by its own $0.25 credit floor + 429/402 model rotation.
+    """
     if not TOKEN_LOG.exists():
         return 0
     total = 0
@@ -176,20 +184,24 @@ def _sum_tokens(since_prefix: str, local: bool) -> int:
             rec = json.loads(line)
             if not rec.get("ts", "").startswith(since_prefix):
                 continue
-            if (rec.get("provider", "cloud") == "local") == local:
-                total += int(rec.get("total_tokens", 0))
+            prov = rec.get("provider") or "cloud"  # legacy rows without provider = SiliconFlow
+            if local:
+                if prov == "local":
+                    total += int(rec.get("total_tokens", 0) or 0)
+            elif prov in ("cloud", "siliconflow"):
+                total += int(rec.get("total_tokens", 0) or 0)
         except Exception:
             continue
     return total
 
 
 def _month_tokens() -> int:
-    """CLOUD tokens this month (local tokens never consume the cloud monthly cap)."""
+    """SILICONFLOW cloud tokens this month (local + OpenRouter never consume this cap)."""
     return _sum_tokens(time.strftime("%Y-%m"), local=False)
 
 
 def _day_tokens() -> int:
-    """CLOUD tokens today (local tokens never consume the cloud daily cap)."""
+    """SILICONFLOW cloud tokens today (local + OpenRouter never consume this cap)."""
     return _sum_tokens(time.strftime("%Y-%m-%d"), local=False)
 
 
@@ -777,57 +789,58 @@ def consult(prompt_class: str, payload: str) -> str:
         if local_text is not None:
             _vam_record(local_text)
             return local_text
-    # 2. Cloud path (Judge/Reviewer always lands here; local misses/failures escalate here)
+    # 2. Cloud path — SiliconFlow stays capped (2M/day, 10M/month); OpenRouter is UNCAPPED (user 2026-12-18).
+    # When SiliconFlow hits its cap (or is out of balance), SKIP SiliconFlow — never halt the brain —
+    # and route to OpenRouter -> local :8088.
     day_used = _day_tokens()
-    if day_used >= DAILY_TOKEN_CAP:
-        raise SystemExit(
-            f"LLM DAILY TOKEN CEILING REACHED ({day_used}/{DAILY_TOKEN_CAP}) — brain halted loudly until tomorrow. "
-            "Raise LLM_DAILY_TOKEN_CAP only on the user\'s word."
-        )
     used = _month_tokens()
-    if used >= MONTHLY_TOKEN_CAP:
-        raise SystemExit(
-            f"LLM MONTHLY TOKEN CEILING REACHED ({used}/{MONTHLY_TOKEN_CAP}) — brain halted loudly. "
-            "Raise LLM_MONTHLY_TOKEN_CAP only on the user's word."
-        )
-    body = json.dumps({
-        "model": MODELS[prompt_class],
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPTS[prompt_class]},
-            {"role": "user", "content": payload},
-        ],
-        "max_tokens": MAX_TOKENS[prompt_class],
-        "temperature": 0.2,
-        **EXTRA_BODY.get(prompt_class, {}),
-    }).encode()
+    _sf_cap_reason = None
+    if day_used >= DAILY_TOKEN_CAP:
+        _sf_cap_reason = f"SiliconFlow daily token cap reached ({day_used}/{DAILY_TOKEN_CAP})"
+    elif used >= MONTHLY_TOKEN_CAP:
+        _sf_cap_reason = f"SiliconFlow monthly token cap reached ({used}/{MONTHLY_TOKEN_CAP})"
     last_err = None
-    # 2026-12-17: 401/402/403 are permanent until topped up — fail over to OpenRouter IMMEDIATELY (no 60s sleep).
-    for attempt in (1, 2):
-        t0 = time.monotonic()
-        try:
-            req = urllib.request.Request(
-                API_URL, data=body,
-                headers={"Content-Type": "application/json",
-                         "Authorization": "Bearer " + _load_key()})
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                data = json.loads(resp.read())
-            _lat = time.monotonic() - t0
-            _log_usage(prompt_class, MODELS[prompt_class], "cloud", data.get("usage", {}), _lat)
-            _blanket_observe(prompt_class, payload, "cloud", _lat, True, escalated=False)
-            _content = data["choices"][0]["message"]["content"]
-            _vam_record(_content)
-            return _content
-        except urllib.error.HTTPError as e:
-            last_err = e
-            if e.code in (401, 402, 403):
-                break
-            if attempt < 2:
-                time.sleep(5)
-        except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as e:
-            last_err = e
-            if attempt < 2:
-                time.sleep(5)
-    # OpenRouter rotation + instant per-model failover (free lane -> cheap paid lane under credit floor)
+    if _sf_cap_reason:
+        logger.info(f"[CAP] {_sf_cap_reason} — skipping SiliconFlow; routing to uncapped OpenRouter")
+        last_err = _sf_cap_reason
+    else:
+        body = json.dumps({
+            "model": MODELS[prompt_class],
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPTS[prompt_class]},
+                {"role": "user", "content": payload},
+            ],
+            "max_tokens": MAX_TOKENS[prompt_class],
+            "temperature": 0.2,
+            **EXTRA_BODY.get(prompt_class, {}),
+        }).encode()
+        # 2026-12-17: 401/402/403 are permanent until topped up — fail over to OpenRouter IMMEDIATELY (no 60s sleep).
+        for attempt in (1, 2):
+            t0 = time.monotonic()
+            try:
+                req = urllib.request.Request(
+                    API_URL, data=body,
+                    headers={"Content-Type": "application/json",
+                             "Authorization": "Bearer " + _load_key()})
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    data = json.loads(resp.read())
+                _lat = time.monotonic() - t0
+                _log_usage(prompt_class, MODELS[prompt_class], "cloud", data.get("usage", {}), _lat)
+                _blanket_observe(prompt_class, payload, "cloud", _lat, True, escalated=False)
+                _content = data["choices"][0]["message"]["content"]
+                _vam_record(_content)
+                return _content
+            except urllib.error.HTTPError as e:
+                last_err = e
+                if e.code in (401, 402, 403):
+                    break
+                if attempt < 2:
+                    time.sleep(5)
+            except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as e:
+                last_err = e
+                if attempt < 2:
+                    time.sleep(5)
+    # OpenRouter rotation + instant per-model failover (UNCAPPED free lane -> credit-floor-guarded paid lane)
     _or_text, _or_why = _try_openrouter(prompt_class, payload)
     if _or_text is not None:
         _vam_record(_or_text)
@@ -838,6 +851,8 @@ def consult(prompt_class: str, payload: str) -> str:
         if _loc is not None:
             _vam_record(_loc)
             return _loc
+    if _sf_cap_reason:
+        raise RuntimeError(f"{_sf_cap_reason}; openrouter={_or_why}; local unavailable")
     raise RuntimeError(
         f"llm_consult {prompt_class} failed: siliconflow={last_err}; openrouter={_or_why}"
     )
