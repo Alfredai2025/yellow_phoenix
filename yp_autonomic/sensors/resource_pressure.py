@@ -24,6 +24,9 @@ TREND_WINDOW = 5
 # ── rate-of-change veto state ──────────────────────────────────────────
 _LAST_READING_SIDECAR = SIDECAR_DIR / "resource_pressure_last_reading.json"
 
+# ── deadband + asymmetric-decay baseline sidecar ───────────────────────
+_BASELINE_SIDECAR = SIDECAR_DIR / "resource_pressure_baseline.json"
+
 
 def _read_last_reading() -> float:
     """Return the last persisted reading, or 0.0 if no sidecar exists."""
@@ -39,6 +42,24 @@ def _persist_last_reading(reading: float) -> None:
     try:
         SIDECAR_DIR.mkdir(parents=True, exist_ok=True)
         _LAST_READING_SIDECAR.write_text(json.dumps({"reading": reading}))
+    except Exception:
+        pass
+
+
+def _read_baseline() -> float:
+    """Return the persisted baseline, or 0.0 if no sidecar exists."""
+    try:
+        data = json.loads(_BASELINE_SIDECAR.read_text())
+        return float(data.get("baseline", 0.0))
+    except Exception:
+        return 0.0
+
+
+def _persist_baseline(baseline: float) -> None:
+    """Write the updated baseline to the sidecar."""
+    try:
+        SIDECAR_DIR.mkdir(parents=True, exist_ok=True)
+        _BASELINE_SIDECAR.write_text(json.dumps({"baseline": baseline}))
     except Exception:
         pass
 
@@ -147,6 +168,24 @@ class ResourcePressureSensor(Sensor):
         raw_findings.extend(self._check_process_rss())
 
         reading = 1.0 if raw_findings else 0.0
+
+        # --- deadband + asymmetric-decay baseline gate ---
+        baseline = _read_baseline()
+        baseline = max(reading, baseline * 0.95)
+        _persist_baseline(baseline)
+        logger.info(f"Resource pressure baseline: {baseline:.4f}")
+
+        if reading <= baseline * 1.10:
+            _persist_last_reading(reading)
+            return [{
+                "severity": "OK",
+                "category": "resource",
+                "type": "pressure_deadband_ok",
+                "message": f"Reading {reading:.2f} within deadband (baseline={baseline:.4f}, threshold={baseline*1.10:.4f})",
+                "target": "deadband",
+                "auto_fixable": False,
+                "baseline": round(baseline, 4),
+            }]
 
         # --- rate-of-change veto ---
         if self._rate_of_change_veto(reading):
