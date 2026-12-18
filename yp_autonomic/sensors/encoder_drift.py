@@ -46,7 +46,7 @@ class EncoderDriftSensor(Sensor):
         heldout_indices = list(range(0, len(vectors), n))[:sample_size]
         heldout_set = {i: vectors[i] for i in heldout_indices if isinstance(vectors[i], (list, tuple)) and len(vectors[i]) > 0}
         # Remaining indices form the reference corpus
-        reference_indices = [i for i in range(len(vectors)) if i not in heldout_indices]
+        reference_indices = [i for i, _ in enumerate(vectors) if i not in heldout_indices]
         reference_vectors = [vectors[i] for i in reference_indices if isinstance(vectors[i], (list, tuple)) and len(vectors[i]) > 0]
         if not reference_vectors or not heldout_set:
             return 0.0
