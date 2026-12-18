@@ -27,6 +27,12 @@ _LAST_READING_SIDECAR = SIDECAR_DIR / "resource_pressure_last_reading.json"
 # ── deadband + asymmetric-decay baseline sidecar ───────────────────────
 _BASELINE_SIDECAR = SIDECAR_DIR / "resource_pressure_baseline.json"
 
+# ── dual-window divergence gate sidecar ────────────────────────────────
+_DUAL_WINDOW_SIDECAR = SIDECAR_DIR / "resource_pressure_dual_window.json"
+DUAL_WINDOW_N = 6
+DUAL_WINDOW_SHORT = 2
+DUAL_WINDOW_ACCEL_FACTOR = 1.05
+
 
 def _read_last_reading() -> float:
     """Return the last persisted reading, or 0.0 if no sidecar exists."""
@@ -62,6 +68,47 @@ def _persist_baseline(baseline: float) -> None:
         _BASELINE_SIDECAR.write_text(json.dumps({"baseline": baseline}))
     except Exception:
         pass
+
+
+def _read_dual_window_readings() -> List[float]:
+    """Return the persisted dual-window readings list (max N entries)."""
+    try:
+        data = json.loads(_DUAL_WINDOW_SIDECAR.read_text())
+        if isinstance(data, list):
+            return [float(x) for x in data]
+    except Exception:
+        pass
+    return []
+
+
+def _persist_dual_window_readings(readings: List[float]) -> None:
+    """Persist the last N dual-window readings to the sidecar."""
+    try:
+        SIDECAR_DIR.mkdir(parents=True, exist_ok=True)
+        _DUAL_WINDOW_SIDECAR.write_text(json.dumps(readings[-DUAL_WINDOW_N:]))
+    except Exception:
+        pass
+
+
+def _dual_window_divergence(reading: float) -> tuple[bool, float, float]:
+    """
+    Compute short-window (last 2) vs long-window (last N) means including
+    the current reading. Returns (accelerating, short_mean, long_mean).
+    accelerating is True only when short_mean > long_mean * 1.05.
+    """
+    readings = _read_dual_window_readings()
+    readings.append(float(reading))
+    readings = readings[-DUAL_WINDOW_N:]
+    _persist_dual_window_readings(readings)
+
+    n = len(readings)
+    if n < 2:
+        return False, 0.0, 0.0
+
+    short_mean = sum(readings[-DUAL_WINDOW_SHORT:]) / DUAL_WINDOW_SHORT
+    long_mean = sum(readings) / n
+    accelerating = short_mean > long_mean * DUAL_WINDOW_ACCEL_FACTOR
+    return accelerating, short_mean, long_mean
 
 
 class ResourcePressureSensor(Sensor):
@@ -205,6 +252,10 @@ class ResourcePressureSensor(Sensor):
         if slope is not None:
             logger.info(f"Pressure trend slope: {slope:.4f} (window={TREND_WINDOW})")
 
+        # --- dual-window divergence gate ---
+        accelerating, short_mean, long_mean = _dual_window_divergence(reading)
+        logger.info(f"Dual-window divergence: short_mean={short_mean:.4f}, long_mean={long_mean:.4f}, accelerating={accelerating}")
+
         breach_count = 0
         if BREACH_COUNTER_SIDECAR.exists():
             try:
@@ -247,6 +298,20 @@ class ResourcePressureSensor(Sensor):
                 "target": "trend",
                 "auto_fixable": False,
                 "slope": round(slope, 4),
+            }]
+
+        # --- sustained breach: apply dual-window divergence gate ---
+        if raw_findings and not accelerating:
+            logger.info("Pressure high but no genuine acceleration (short-window <= long-window * 1.05); suppressing alert.")
+            return [{
+                "severity": "OK",
+                "category": "resource",
+                "type": "pressure_dual_window_ok",
+                "message": f"Pressure high but no genuine acceleration (short_mean={short_mean:.4f}, long_mean={long_mean:.4f})",
+                "target": "dual_window",
+                "auto_fixable": False,
+                "short_mean": round(short_mean, 4),
+                "long_mean": round(long_mean, 4),
             }]
 
         # --- sustained breach: apply sibling-consensus gate ---
