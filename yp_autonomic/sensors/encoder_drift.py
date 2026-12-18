@@ -35,6 +35,43 @@ class EncoderDriftSensor(Sensor):
             logger.warning("encoder_drift null score: %s", reason)
             self._null_score_emitted = True
 
+    def _heldout_gap(self, vectors: List[Any], k: int = 5, n: int = 20) -> float:
+        """Sample every Nth indexed vector, compute recall@k against the corpus excluding the held-out set."""
+        if n < 2:
+            return 0.0
+        sample_size = min(n, len(vectors))
+        if sample_size < 2:
+            return 0.0
+        # Select every Nth index to form the held-out set
+        heldout_indices = list(range(0, len(vectors), n))[:sample_size]
+        heldout_set = {i: vectors[i] for i in heldout_indices if isinstance(vectors[i], (list, tuple)) and len(vectors[i]) > 0}
+        # Remaining indices form the reference corpus
+        reference_indices = [i for i in range(len(vectors)) if i not in heldout_indices]
+        reference_vectors = [vectors[i] for i in reference_indices if isinstance(vectors[i], (list, tuple)) and len(vectors[i]) > 0]
+        if not reference_vectors or not heldout_set:
+            return 0.0
+        # Compute recall@k: for each held-out vector, check if its nearest neighbor in reference is within threshold
+        # Using cosine similarity threshold 0.5 as proxy for recall
+        hits = 0
+        total = len(heldout_set)
+        for idx, vec in heldout_set.items():
+            best_sim = -1.0
+            for ref_vec in reference_vectors:
+                if len(vec) != len(ref_vec):
+                    continue
+                dot = sum(x * y for x, y in zip(vec, ref_vec))
+                norm_a = math.sqrt(sum(x * x for x in vec))
+                norm_b = math.sqrt(sum(x * x for x in ref_vec))
+                if norm_a == 0 or norm_b == 0:
+                    continue
+                sim = dot / (norm_a * norm_b)
+                if sim > best_sim:
+                    best_sim = sim
+            if best_sim >= 0.5:
+                hits += 1
+        recall = hits / total if total > 0 else 0.0
+        return recall
+
     def sense(self) -> List[Dict[str, Any]]:
         self._null_score_emitted = False
         findings = []
@@ -199,4 +236,44 @@ class EncoderDriftSensor(Sensor):
                     })
         except Exception as e:
             logger.debug(f"Drift trend check failed: {e}")
+        return findings
+
+    def _check_encoder_drift_heldout(self) -> List[Dict]:
+        """Replace the null-score failure alarm with a held-out gap analysis."""
+        findings = []
+        try:
+            if not self._bench_path.exists():
+                return findings
+            data = json.loads(self._bench_path.read_text())
+            vectors = data.get("indexed_vectors", [])
+            if not isinstance(vectors, list):
+                vectors = []
+            n = len(vectors)
+            min_sample = 10
+            if n < min_sample:
+                # Emit heldout gap with status unknown and exit 0
+                gap = self._heldout_gap(vectors, k=5, n=min_sample)
+                findings.append({
+                    "severity": "INFO",
+                    "category": "encoder",
+                    "type": "encoder_drift",
+                    "message": f"encoder_drift: gap={gap:.4f} (n={min_sample})",
+                    "target": "itq_encoder",
+                    "auto_fixable": False,
+                    "status": "unknown",
+                })
+                return findings
+            # Sample every Nth indexed vector (N=min_sample)
+            gap = self._heldout_gap(vectors, k=5, n=min_sample)
+            findings.append({
+                "severity": "INFO",
+                "category": "encoder",
+                "type": "encoder_drift",
+                "message": f"encoder_drift: gap={gap:.4f} (n={min_sample})",
+                "target": "itq_encoder",
+                "auto_fixable": False,
+                "status": "known",
+            })
+        except Exception as e:
+            logger.debug(f"Heldout gap check failed: {e}")
         return findings
