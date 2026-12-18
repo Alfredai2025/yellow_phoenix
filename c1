@@ -6,3 +6,8 @@
 0.00.011.347 I srv    load_model: loading model '/root/yp_mind_train/gguf/run3c_fused_q4_k_m.gguf'
 0.01.103.390 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
 0.01.517.820 I cmn          init: llama threadpool init, n_threads = 2
+0.07.779.286 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 8192, kv_unified = 'false'
+0.07.789.662 I srv  server_run_i: model loaded
+0.07.789.929 I srv  server_on_li: listening on http://127.0.0.1:60117
+0.08.594.928 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.08.595.072 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
