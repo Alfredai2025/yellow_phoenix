@@ -273,8 +273,97 @@ _PREFIX = {"experiments": "exp", "learnings": "learn", "selfq": "selfq", "rival_
            "campaign": "camp"}
 
 
+def _entry_domain(e):
+    try:
+        for p in (str(REPO_ROOT / "data"), str(REPO_ROOT / "scripts")):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        from harvest_targets import extract_terms, map_to_domain
+        terms = extract_terms(e.get("query", ""))
+        return map_to_domain(terms) if terms else e.get("domain")
+    except Exception:
+        return e.get("domain")
+
+
+def close_curiosity_goals(goals_path=GOALS, diary_path=None, now=None):
+    """Wave 3B: exit conditions — completed on metric recovery, rejected after 3 failed
+    attempts, expired after 7d. Pinned/user goals are never auto-closed."""
+    now = time.time() if now is None else now
+    if not goals_path.exists():
+        return []
+    diary_path = diary_path or (REPO_ROOT / "data" / "reading_room" / "query_diary.jsonl")
+    recent = []
+    try:
+        if diary_path.exists():
+            for l in diary_path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]:
+                try:
+                    recent.append(json.loads(l))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    rows, changed, closed = [], False, []
+    for line in goals_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            g = json.loads(line)
+        except Exception:
+            continue
+        st = g.get("status", "proposed")
+        if st in ("proposed", "active", "pending") and not (g.get("source") == "user" or g.get("pinned") is True):
+            new_st, reason = None, None
+            if int(g.get("attempts", 0) or 0) >= 3:
+                new_st, reason = "rejected", "3 failed study attempts"
+            else:
+                dom = g.get("domain")
+                confs = sorted(float(e["confidence"]) for e in recent
+                               if e.get("confidence") is not None and dom and _entry_domain(e) == dom)
+                if len(confs) >= 5:
+                    med = confs[len(confs) // 2]
+                    if med >= float(g.get("threshold", 0.5)):
+                        new_st = "completed"
+                        reason = f"metric recovered: median confidence {med:.3f} >= {g.get('threshold', 0.5)}"
+                if new_st is None:
+                    try:
+                        from datetime import datetime
+                        age = now - datetime.fromisoformat(str(g.get("created_at", "")).replace("Z", "+00:00")).timestamp()
+                        if age > 7 * 86400:
+                            new_st, reason = "expired", "7d TTL exceeded"
+                    except Exception:
+                        pass
+            if new_st:
+                g["status"] = new_st
+                g["closed_at"] = now
+                g["close_reason"] = reason
+                changed = True
+                closed.append(f"{g.get('domain', '?')}->{new_st}")
+        rows.append(g)
+    if changed:
+        tmp = goals_path.with_suffix(".jsonl.tmp")
+        tmp.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        os.replace(tmp, goals_path)
+        say(f"curiosity goals closed: {', '.join(closed)}")
+    return closed
+
+
 def one_beat(st):
     now = time.time()
+    if now - st.get("last_goal_close_ts", 0) >= 300:
+        st["last_goal_close_ts"] = now
+        try:
+            close_curiosity_goals(now=now)
+        except Exception as e:
+            say(f"goal closer warning: {e}")
+    if now - st.get("last_guardian_ts", 0) >= 3600:
+        st["last_guardian_ts"] = now
+        try:
+            if str(REPO_ROOT) not in sys.path:
+                sys.path.insert(0, str(REPO_ROOT))
+            from yp_autonomic.replication.guardian import Guardian
+            Guardian(yp_root=str(REPO_ROOT)).apply_safe_remediation()
+        except Exception as e:
+            say(f"guardian housekeeping warning: {e}")
     debts, rowid = _debts(st, now)
     started = []
     for organ, why in debts:

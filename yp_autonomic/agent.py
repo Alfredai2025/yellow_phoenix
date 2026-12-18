@@ -146,8 +146,58 @@ class AutonomicAgent:
         self._original_intervals: Dict[str, int] = {}
         # 2026-12-17 anti-spam (user "go on 1-3"): (action, target) -> (reason_class, next_allowed_ts, strikes)
         self._refusal_backoff: Dict[tuple, tuple] = {}
+        # 2026-12-18 Wave 3A: 5-min (sensor, category) evidence cache shared by all 3 Court doors
+        self._enrich_cache: Dict[tuple, tuple] = {}
 
         self._write_pid()
+
+    def _enrich_finding(self, finding: dict) -> dict:
+        """Wave 3A: one cached evidence pipeline for all 3 Court doors (sensor, event, preemption).
+        Soft 20ms cold budget; 5-min (sensor, category) cache keeps warm overhead <5ms."""
+        if not isinstance(finding, dict):
+            return finding
+        sensor = str(finding.get("sensor", "unknown"))
+        category = str(finding.get("category", "unknown"))
+        key = (sensor, category)
+        now = time.monotonic()
+        out = dict(finding)
+        hit = self._enrich_cache.get(key)
+        if hit and now - hit[0] < 300.0:
+            for k, v in hit[1].items():
+                out.setdefault(k, v)
+        else:
+            t0 = time.monotonic()
+            if hasattr(self, "holographic_memory") and self.holographic_memory:
+                try:
+                    h = self.holographic_memory.enrich(dict(out))
+                    for k in ("holographic_context", "holographic_resonance"):
+                        if h.get(k):
+                            out[k] = h[k]
+                except Exception:
+                    pass
+            if hasattr(self, "semantic_memory") and self.semantic_memory:
+                if time.monotonic() - t0 <= 0.020:
+                    try:
+                        s = self.semantic_memory.enrich(out)
+                        if s.get("rag_context"):
+                            out["rag_context"] = s["rag_context"]
+                            out["rag_latency_ms"] = s.get("rag_latency_ms", 0)
+                    except Exception as _se:
+                        logger.debug(f"semantic enrich skipped: {_se}")
+                else:
+                    logger.debug("[Wave3A] 20ms enrich budget reached before semantic RAG")
+            if len(self._enrich_cache) >= 256:
+                oldest = min(self._enrich_cache, key=lambda k: self._enrich_cache[k][0])
+                self._enrich_cache.pop(oldest, None)
+            self._enrich_cache[key] = (now, {
+                k: out[k] for k in ("rag_context", "rag_latency_ms", "holographic_context", "holographic_resonance") if k in out
+            })
+        if hasattr(self, "causal") and self.causal and not out.get("causal_chain"):
+            try:
+                out["causal_chain"] = self.causal.chain(sensor)
+            except Exception:
+                pass
+        return out
 
     def _write_pid(self):
         try:
@@ -269,20 +319,21 @@ class AutonomicAgent:
                     _sev = p["reading"].get("severity", "HIGH")
                     # Wave 2B: record/reuse a real (24h-deduplicated) event so actions join
                     # to their true sensor:category instead of event_id=0 -> unknown:unknown.
+                    _pfinding = self._enrich_finding({
+                        "type": f"preempt:{p['type']}:{p['target']}",
+                        "target": p["target"],
+                        "sensor": p["source_sensor"],
+                        "category": _cat,
+                        "severity": _sev,
+                        "message": p["reason"],
+                    })
                     _ev_id = 0
                     try:
                         _ev_id = self.memory.record_event(AutonomicEvent(
                             sensor=p["source_sensor"],
                             severity=_sev,
                             category=_cat,
-                            finding={
-                                "type": f"preempt:{p['type']}:{p['target']}",
-                                "target": p["target"],
-                                "sensor": p["source_sensor"],
-                                "category": _cat,
-                                "severity": _sev,
-                                "message": p["reason"],
-                            },
+                            finding=_pfinding,
                         ))
                     except Exception as _ee:
                         logger.debug(f"[PREEMPT] event log skipped: {_ee}")
@@ -298,9 +349,10 @@ class AutonomicAgent:
                             "category": _cat,
                             "preempt": True,
                             "confidence": p["confidence"],
-                            "rag_context": "",
+                            "rag_context": _pfinding.get("rag_context", ""),
+                            "holographic_context": _pfinding.get("holographic_context", ""),
                             "sensor": p["source_sensor"],
-                            "causal_chain": self.causal.chain(p["source_sensor"]) if hasattr(self, "causal") and self.causal else [],
+                            "causal_chain": _pfinding.get("causal_chain", []),
                         },
                         validation_passed=False,
                         causal_chain=[],
@@ -388,19 +440,7 @@ class AutonomicAgent:
 
         for finding in throttled:
             finding["sensor"] = sensor.name
-            if os.environ.get("YP_HOLO_ENRICH", "0") == "1":
-                try:
-                    finding = self.holographic_memory.enrich(finding)
-                except Exception:
-                    pass
-            try:
-                finding = self.semantic_memory.enrich(finding)  # wire-1: rag_context for the court
-            except Exception as _se:
-                logger.debug(f"semantic enrich skipped: {_se}")
-            if hasattr(self, "causal") and self.causal:
-                finding["causal_chain"] = self.causal.chain(finding.get("sensor", "unknown"))
-                if finding["causal_chain"]:
-                    logger.info(f"  🔗 causal chain for {finding.get('sensor', 'unknown')}: {' → '.join(finding['causal_chain'])}")
+            finding = self._enrich_finding(finding)
             event = AutonomicEvent(
                 sensor=sensor.name,
                 severity=finding.get("severity", "LOW"),
@@ -710,17 +750,7 @@ class AutonomicAgent:
     def _on_sensor_event(self, sensor_name: str, finding: dict):
         """Process a finding from an event-driven sensor."""
         finding["sensor"] = sensor_name
-        if os.environ.get("YP_HOLO_ENRICH", "0") == "1" and hasattr(self, "holographic_memory") and self.holographic_memory:
-            try:
-                finding = self.holographic_memory.enrich(finding)
-            except Exception:
-                pass
-            try:
-                finding = self.semantic_memory.enrich(finding)  # wire-1: rag_context for the court
-            except Exception as _se:
-                logger.debug(f"semantic enrich skipped: {_se}")
-        if hasattr(self, "causal") and self.causal:
-            finding["causal_chain"] = self.causal.chain(sensor_name)
+        finding = self._enrich_finding(finding)
         event = AutonomicEvent(
             sensor=sensor_name,
             severity=finding.get("severity", "LOW"),
@@ -735,8 +765,9 @@ class AutonomicAgent:
             })
         correlations = self.correlation_engine.analyze(finding, event_id)
         if correlations:
-            for c in correlations:
-                logger.info(f"  -> Correlation: {c}")
+            finding = self.correlation_engine.apply_correlation(finding, correlations)
+            best = max(correlations, key=lambda c: c.confidence)
+            logger.info(f"  🔗 Correlation: {best.correlation_type} (conf={best.confidence:.0%})")
         decision = self.cortex.decide(event_id, finding)
         self._execute_decision(decision)
 
@@ -959,6 +990,7 @@ class AutonomicAgent:
             disk_findings = self._disk_pressure.check()
             for finding in disk_findings:
                 finding["sensor"] = "disk_pressure"
+                finding = self._enrich_finding(finding)
                 event = AutonomicEvent(
                     sensor="disk_pressure",
                     severity=finding.get("severity", "LOW"),

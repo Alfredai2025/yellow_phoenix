@@ -49,6 +49,9 @@ def normalize_goal(entry, index):
     if not isinstance(entry, dict):
         print(f"  warning: goal {index} is not an object, skipping", file=sys.stderr)
         return None
+    status = entry.get("status")
+    if status is not None and str(status).lower() not in ("proposed", "active", "pending"):
+        return None  # Wave 3B: never re-study completed/expired/rejected/deferred goals
     bad = []
     raw_id = entry.get("id", entry.get("domain"))
     if raw_id is None:

@@ -101,7 +101,33 @@ def load_state():
     return {"processed": {}, "thoughts_today": {"date": "", "count": 0}}
 
 
+_REVIEWED_SYNCED = set()
+
+
+def _sync_reviewed_proposals(st):
+    """Wave 3C: mark drawer proposals reviewed in SQLite once processed.
+    Option C: UPDATE status + reviewed_at only — NEVER deletes rows."""
+    proc = st.get("processed") or {}
+    todo = [pid for pid in proc if pid not in _REVIEWED_SYNCED]
+    if not todo:
+        return
+    try:
+        con = sqlite3.connect(DB, timeout=10)
+        for pid in todo:
+            res = proc[pid]
+            new_st = "promoted" if (isinstance(res, dict) and res.get("court_passed")) else "archived_processed"
+            con.execute(
+                "UPDATE proposals SET status=?, reviewed_at=COALESCE(reviewed_at, ?) WHERE id=? AND status='pending'",
+                (new_st, time.time(), pid))
+        con.commit()
+        con.close()
+        _REVIEWED_SYNCED.update(todo)
+    except Exception as e:
+        say(f"proposal review-sync warning: {e}")
+
+
 def save_state(st):
+    _sync_reviewed_proposals(st)
     json.dump(st, open(STATE, "w"), indent=1)
 
 
@@ -207,12 +233,15 @@ def generate_idea(st):
         fuel = []
         cg = os.path.join(BASE, "data", "curiosity_goals.jsonl")
         if os.path.exists(cg):
-            for l in open(cg, encoding="utf-8", errors="replace").read().strip().splitlines()[-4:]:
+            active_fuel = []
+            for l in open(cg, encoding="utf-8", errors="replace").read().strip().splitlines():
                 try:
                     g = json.loads(l)
-                    fuel.append("- " + str(g.get("description", g))[:110])
+                    if g.get("status", "proposed") in ("proposed", "active", "pending"):
+                        active_fuel.append("- " + str(g.get("description", g))[:110])
                 except Exception:
                     pass
+            fuel.extend(active_fuel[-4:])
         if fuel:
             payload = ("FRESH FUEL (the organism's current study frontier - prefer an idea from THIS "
                        "territory; hygiene/dedup/ledger bookkeeping ideas are DONE, never propose them "
