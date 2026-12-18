@@ -29,7 +29,7 @@ _BASELINE_SIDECAR = SIDECAR_DIR / "resource_pressure_baseline.json"
 
 # ── dual-window divergence gate sidecar ────────────────────────────────
 _DUAL_WINDOW_SIDECAR = SIDECAR_DIR / "resource_pressure_dual_window.json"
-DUAL_WINDOW_N = 6
+DUAL_WINDOW_N = 4
 DUAL_WINDOW_SHORT = 2
 DUAL_WINDOW_ACCEL_FACTOR = 1.05
 
@@ -151,60 +151,6 @@ class ResourcePressureSensor(Sensor):
             return False
         except Exception:
             return False
-
-    def _update_pressure_trend(self, reading: float) -> float:
-        """
-        Persist the last TREND_WINDOW pressure readings and compute the
-        least-squares slope of the trend. Returns None if insufficient data.
-        """
-        try:
-            readings = []
-            if PRESSURE_TREND_SIDECAR.exists():
-                data = json.loads(PRESSURE_TREND_SIDECAR.read_text())
-                if isinstance(data, list):
-                    readings = [float(x) for x in data]
-            readings.append(float(reading))
-            readings = readings[-TREND_WINDOW:]
-            PRESSURE_TREND_SIDECAR.parent.mkdir(parents=True, exist_ok=True)
-            PRESSURE_TREND_SIDECAR.write_text(json.dumps(readings))
-            if len(readings) < 2:
-                return None
-            n = len(readings)
-            x = list(range(n))
-            sum_x = sum(x)
-            sum_y = sum(readings)
-            sum_xy = sum(xi * yi for xi, yi in zip(x, readings))
-            sum_x2 = sum(xi * xi for xi in x)
-            denominator = n * sum_x2 - sum_x * sum_x
-            if denominator == 0:
-                return None
-            slope = (n * sum_xy - sum_x * sum_y) / denominator
-            return slope
-        except Exception as e:
-            logger.debug(f"Pressure trend update failed: {e}")
-            return None
-
-    def _rate_of_change_veto(self, current_reading: float) -> bool:
-        """
-        Return True if the reading should be vetoed (suppressed) based on
-        rate-of-change.  Emits "ok" when the current reading exceeds threshold
-        but the delta vs. the prior reading is within ±5% (flat/stable),
-        failing only on a genuine upward jump.
-        """
-        last = _read_last_reading()
-        delta = current_reading - last
-        # Normalise delta as a percentage of the last reading; guard against zero.
-        if last == 0:
-            pct_change = delta
-        else:
-            pct_change = delta / last * 100.0
-
-        # Veto (emit ok) when the change is flat/inward: within ±5%.
-        if abs(pct_change) <= 5.0:
-            return True
-        # Allow only genuine upward jumps (positive delta beyond ±5%).
-        # Downward or flat-but-negative is not vetoed.
-        return delta > 0
 
     def sense(self) -> List[Dict[str, Any]]:
         # --- sustained-breach latch ---
