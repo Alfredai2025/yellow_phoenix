@@ -1,15 +1,22 @@
-0.00.004.874 I srv  llama_server: initializing ...
-0.00.008.602 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
-0.00.009.040 I srv  init_listene: The UI is disabled
-0.00.009.060 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
-0.00.009.338 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
-0.00.011.347 I srv    load_model: loading model '/root/yp_mind_train/gguf/run3c_fused_q4_k_m.gguf'
-0.01.103.390 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
-0.01.517.820 I cmn          init: llama threadpool init, n_threads = 2
-0.07.779.286 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 8192, kv_unified = 'false'
-0.07.789.662 I srv  server_run_i: model loaded
-0.07.789.929 I srv  server_on_li: listening on http://127.0.0.1:60117
-0.08.594.928 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
-0.08.595.072 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
-2.33.626.751 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   2048, progress = 0.32, t = 145.03 s / 14.12 tokens per second
-5.08.733.411 W srv          stop: cancel task, id_task = 0
+0.00.038.223 I srv  llama_server: initializing ...
+0.00.076.006 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.076.929 I srv  init_listene: The UI is disabled
+0.00.076.936 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.077.225 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.085.952 I srv    load_model: loading model '/root/yp_mind_train/gguf/run3c_fused_q4_k_m.gguf'
+0.01.524.105 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.02.838.437 I cmn          init: llama threadpool init, n_threads = 2
+0.04.577.210 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 8192, kv_unified = 'false'
+0.04.591.450 I srv  server_run_i: model loaded
+0.04.592.029 I srv  server_on_li: listening on http://127.0.0.1:55037
+0.05.153.604 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.05.153.722 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+1.05.594.021 I slot print_timing: id  0 | task 0 | n_gen =    100, tg =   3.22 t/s, tg_3s =   3.25 t/s
+1.08.940.171 I slot print_timing: id  0 | task 0 | n_gen =    108, tg =   3.13 t/s, tg_3s =   2.39 t/s
+1.09.776.358 I slot print_timing: id  0 | task 0 | prompt eval time =   29650.58 ms /  1148 tokens (   25.83 ms per token,    38.72 tokens per second)
+1.09.776.391 I slot print_timing: id  0 | task 0 |        eval time =   34972.00 ms /   110 tokens (  320.84 ms per token,     3.12 tokens per second)
+1.09.776.393 I slot print_timing: id  0 | task 0 |       total time =   64622.58 ms /  1258 tokens
+1.09.776.401 I slot print_timing: id  0 | task 0 |    graphs reused =        109
+1.09.776.402 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+1.09.779.280 I slot      release: id  0 | task 0 | stop processing: n_tokens = 1257, truncated = 0
+1.09.797.668 I srv    operator(): operator(): cleaning up before exit...

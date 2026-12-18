@@ -368,10 +368,23 @@ def _try_local(prompt_class: str, payload: str):
     # Pre-flight context-fit guard (2026-12-18): 14k-token rust_patch prompts into an 8k server
     # previously burned a queue slot and always HTTP-400'd. Skip immediately when over budget.
     est_prompt_toks = (len(SYSTEM_PROMPTS[prompt_class]) + len(payload)) // 3 + 32
+    _ha_comp = None  # [hybrid-auto-wired v1]
+    if est_prompt_toks + max_out + 64 > _local_n_ctx():
+        try:
+            from yp_autonomic import hybrid_auto as _ha
+            _new_payload, _ha_comp = _ha.compress_for_context(
+                prompt_class, payload, SYSTEM_PROMPTS[prompt_class], max_out, _local_n_ctx())
+            if _ha_comp.get("applied") and _ha_comp.get("fits_local"):
+                payload = _new_payload
+                body_dict["messages"][1]["content"] = payload
+                est_prompt_toks = (len(SYSTEM_PROMPTS[prompt_class]) + len(payload)) // 3 + 32
+        except Exception:
+            pass
     if est_prompt_toks + max_out + 64 > _local_n_ctx():
         _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", {"prompt_tokens": est_prompt_toks},
                    time.monotonic() - t0, escalated=True,
-                   extra={"skip_reason": "ctx_overflow", "n_ctx": _local_n_ctx(), "max_out": max_out})
+                   extra={"skip_reason": "ctx_overflow", "n_ctx": _local_n_ctx(), "max_out": max_out,
+                          "ha_compress": _ha_comp})
         return None
     body = json.dumps(body_dict).encode()
     timeout_s = 240 if prompt_class == "gap_analysis" else 900
@@ -396,6 +409,17 @@ def _try_local(prompt_class: str, payload: str):
         _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", data.get("usage", {}),
                    _lat, escalated=not usable, extra=extra)
         _cs_observe_local(prompt_class, payload, data.get("usage", {}), tim, truncated)
+        try:  # [hybrid-auto-wired v1]
+            from yp_autonomic import hybrid_auto as _ha
+            if int(tim.get("draft_n") or 0) > 0:
+                _ha.record_step_timing(
+                    1000.0 / max(0.1, float(tim.get("predicted_per_second") or 2.5)),
+                    "ngram" if "ngram" in str(data.get("spec_type", "ngram")) else "draft_0.5B",
+                    int(tim.get("draft_n") or 0), int(tim.get("draft_n_accepted") or 0),
+                    float(tim.get("predicted_per_token_ms") or 0.0) * max(1, int(tim.get("draft_n") or 1)),
+                    prompt_class)
+        except Exception:
+            pass
         _blanket_observe(prompt_class, payload, "local", _lat, usable, escalated=not usable)
         return content if usable else None
     except Exception as _le:
@@ -544,6 +568,16 @@ def _vam_wrap(prompt_class: str, payload: str):
                                       centroid_text=seed_txt)
             dec = mesh.route(vec_input, energy=0.85, vec=vec, target_col=cid)
             exs = dec.get("exemplars") or []
+            if prompt_class == "scientist_plan":  # [hybrid-auto-wired v1]
+                try:
+                    from yp_autonomic import hybrid_auto as _ha
+                    _ha_hit, _ha_why = _ha.conformal_plan_lookup(prompt_class, payload, dec, verify_plan)
+                    if _ha_hit is not None:
+                        cs.trace({"kind": "cheatsheet_hit", "class": prompt_class, "tier": "conformal_plan",
+                                  "reason": _ha_why, "latency_ms": round((time.monotonic() - t0) * 1000, 3)})
+                        return _ha_hit, noop
+                except Exception:
+                    pass
             reason = "pulse_died" if dec.get("pulse_died") else (
                 "inhibited" if dec.get("inhibited") else (
                     "low_score" if dec.get("top_exemplar_score", 0.0) < 0.98 else "no_shortcut"))
@@ -635,6 +669,12 @@ def record_cheatsheet_verdict(prompt_class: str, payload: str, response: str,
         from yp_autonomic.living_cheatsheet import get_cheatsheet
         cs = get_cheatsheet()
         cs.record_verdict(prompt_class, payload, response, verdict, reason=reason, error_sig=error_sig)
+        if str(verdict).upper() in ("FAIL", "NO-GAIN", "REJECT", "BENCH-FAILED"):  # [hybrid-auto-wired v1]
+            try:
+                from yp_autonomic import hybrid_auto as _ha
+                _ha.record_conformal_negative_for(prompt_class, payload)
+            except Exception:
+                pass
         if str(verdict).upper() in ("FAIL", "NO-GAIN", "REJECT", "BENCH-FAILED") and os.environ.get("YP_VAM_WRAP", "0") == "1":
             # Also inhibit the poisoned exemplar inside LivingMesh so it stops shortcutting.
             hlns = Path(os.environ.get("YP_HLNS_DIR", "/root/yp_mind_train/hlns"))

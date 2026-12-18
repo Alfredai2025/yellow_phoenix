@@ -377,6 +377,7 @@ class LivingCheatsheet:
                 e["strength"] = min(MAX_STRENGTH_H, float(e["strength"]) + VERIFIED_BOOST_H)
                 e["freq"] = FREQ_CAP
                 if e["queue"] == "S":
+                    self.answers.small_resident = max(0, self.answers.small_resident - 1)
                     e["queue"] = "M"
                     self.answers.main_q.append(key)
                 if error_sig:
