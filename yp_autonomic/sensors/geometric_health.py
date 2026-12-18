@@ -25,7 +25,7 @@ def _dormant_mesh_verdict(lib: ctypes.CDLL) -> int:
     if hasattr(lib, "yp_free_health_snapshot"):
         symbols += 1
     if symbols == 0:
-        logger.info("geometric_health: dormant (FFI not built, 0/2 symbols)")
+        logger.info("geometric_health: soft-unknown (mesh FFI dormant)")
         return 0
     return 1
 
