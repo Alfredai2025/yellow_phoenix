@@ -606,7 +606,7 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
             append_ledger(rec)
             state["fails"] += 1
             state["tested_cards"].append(card["name"])
-            if why.startswith("draft error:"):
+            if why.startswith("draft error:") and "truncated_or_invalid_json" not in why:
                 if note_infra_error(state, f"{card['name']}: {why[:200]}"):
                     save_state(state)
                     return [r for _, _, r in drafted if r]
@@ -632,6 +632,11 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 if _pre.get("verdict") == "REJECT":
                     files, why = None, f"pre_bench_reviewer_rejected: {_pre.get('reason', '')[:220]}"
                     print(f"[PRE-BENCH-REJECT] {card['name']}: {_pre.get('reason', '')[:120]}", flush=True)
+                    try:
+                        lc.record_response_verdict("rust_patch", _diff_txt, "REJECT",
+                                                   reason=_pre.get("reason", ""), error_sig=_pre.get("reason", ""))
+                    except Exception:
+                        pass
                     continue
                 print(f"[PRE-BENCH-ACCEPT] {card['name']}", flush=True)
             except Exception as _pe:
@@ -808,6 +813,14 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
             append_ledger(rec)
             precedent.mark_validated(card["name"], compiled_ok=(res.get("status") == "completed"),
                                      verdict=str(cv))
+            try:
+                _ptxt = Path(res["patch_path"]).read_text() if res.get("patch_path") and Path(res["patch_path"]).exists() else ""
+                lc.record_response_verdict("rust_patch", _ptxt, cv,
+                                           reason=str(res.get("stage") or ""), error_sig=str(res.get("stage") or ""))
+                lc.record_response_verdict("scientist_plan", json.dumps(plan, sort_keys=True), cv,
+                                           reason=str(res.get("stage") or ""))
+            except Exception:
+                pass
             sl.append_lab_notebook(card, plan, rec, review)
             rec["sie_persist"] = organs.persist_learning_and_causal(card, plan, rec)
             results.append(rec)

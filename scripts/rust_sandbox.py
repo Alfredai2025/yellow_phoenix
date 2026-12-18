@@ -54,7 +54,23 @@ def _sanitize_for_llm(text: str) -> str:
 
 
 def _consult(prompt_class: str, payload: str) -> str:
-    return lc.consult(prompt_class, _sanitize_for_llm(payload))
+    clean = _sanitize_for_llm(payload)
+    out = lc.consult(prompt_class, clean)
+    lc._remember_generation(prompt_class, clean, out)
+    return out
+
+
+def _verified_fix_hint(error_sig: str) -> str:
+    """Read path: pull verified past fixes for the same compiler/format error from Living Cheatsheet."""
+    try:
+        from yp_autonomic.living_cheatsheet import get_cheatsheet
+        hits = get_cheatsheet().recall_spans("rust_patch", error_sig, k=1)
+        if hits and hits[0].get("snippet"):
+            return ("\n\n=== VERIFIED SIMILAR PAST FIX (from Living Cheatsheet — adapt, do not copy blindly) ===\n"
+                    + hits[0]["snippet"][:1200])
+    except Exception:
+        pass
+    return ""
 
 
 def safety_screen_rust(code: str, orig: str = ""):
@@ -462,19 +478,26 @@ def draft_patch(card: dict, plan: dict = None):
     )
     caller_ctx = _caller_context(targets, orig_files)
     raw, need_fn, fmt_retry = "", "", False
-    per_budget = max(8_000, 24_000 // len(targets))  # 2026-12-16: leave 26k headroom for api_map (7.5k) + caller_ctx (5.5k) under 50k cap
+    api_map = _rust_api_map(orig_files)
+    brief_txt = "MECHANISM CARD + EXPERIMENT PLAN:\n" + json.dumps(brief, ensure_ascii=False)
+    # Static-first ordering (2026-12-18 Living Cheatsheet): stable rules + API map + callers FIRST so
+    # llama-server --cache-prompt / --cache-ram reuse >25% shared prefix across cards on the same file;
+    # card-specific brief goes LAST (recency). Excerpts shrink to fit local 8k ctx instead of 400ing.
+    static_head = (rules + "\n\n=== EXACT RUST API MAP (USE THESE EXACT STRUCT FIELDS & SIGNATURES) ===\n"
+                   + api_map + "\n\n=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n"
+                   + caller_ctx + "\n\n")
+    local_char_cap = int(os.environ.get("YP_RUST_LOCAL_CHAR_BUDGET", "22000"))
+    avail = max(3_000, local_char_cap - len(static_head) - len(brief_txt) - 800)
+    per_budget = max(2_500, min(24_000 // len(targets), avail // len(targets)))
     for attempt in range(3):
         excerpts = "\n\n".join(
             f"=== TARGET FILE: {rel} ===\n" + _excerpt_for_card(orig_files[rel], card, budget=per_budget, extra_fn=need_fn)
             for rel in targets)
-        api_map = _rust_api_map(orig_files)
-        payload = ("MECHANISM CARD + EXPERIMENT PLAN:\n" + json.dumps(brief, ensure_ascii=False)
-                   + rules + "\n\n=== EXACT RUST API MAP (USE THESE EXACT STRUCT FIELDS & SIGNATURES) ===\n"
-                   + api_map + "\n\n=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n"
-                   + caller_ctx + "\n\n" + excerpts)
+        payload = static_head + excerpts + "\n\n" + brief_txt
         if fmt_retry:
             payload += ("\n\nFORMAT ERROR IN YOUR PREVIOUS ANSWER: unified diffs / prose are REJECTED on this large file. "
                         "Re-output the SAME fix using ONLY `REPLACE_FN: <existing_fn>` and/or `APPEND_CODE:` blocks with ```rust fences.")
+            payload += _verified_fix_hint("format_error_replace_fn_append_code")
         raw = _consult("rust_patch", payload)
         need = re.match(r"\s*NEED_CONTEXT:\s*([A-Za-z0-9_]+)", raw)
         if need and attempt == 0:
@@ -485,12 +508,15 @@ def draft_patch(card: dict, plan: dict = None):
             continue
         break
     if raw.strip().startswith("CANNOT_PORT"):
+        lc.record_response_verdict("rust_patch", raw, "FAIL", reason="CANNOT_PORT")
         return None, raw.strip()
     new_files, why = _apply_candidate_edit(orig_files, raw, fn_only=True)
     if new_files is None:
+        lc.record_response_verdict("rust_patch", raw, "FAIL", reason=why, error_sig=why)
         return None, why
     ok, why = _screen_files(orig_files, new_files)
     if not ok:
+        lc.record_response_verdict("rust_patch", raw, "FAIL", reason=why, error_sig=why)
         return None, f"safety/integrity screen refused: {why}"
     return new_files, "ok"
 
@@ -555,13 +581,9 @@ def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
         for rel, code in files.items())
     caller_ctx = _caller_context(list(files), {rel: (ROOT / rel).read_text(encoding="utf-8")
                                                for rel in files if (ROOT / rel).exists()})
+    err_blocks = _extract_rust_errors(err, max_chars=5000)
+    # Static rules + API map + callers FIRST (prefix-cache friendly), broken excerpts + errors LAST.
     payload = (
-        f"Your previous Rust patch failed `cargo check`. Fix ONLY the compile errors below.\n"
-        f"Mechanism goal: {card.get('name')} — {str(card.get('mechanism', ''))[:350]}\n"
-        f"COMPILER ERRORS (extracted error[EXXXX] blocks with file/line spans; sibling warnings stripped):\n"
-        f"{_extract_rust_errors(err, max_chars=5000)}\n\n"
-        f"=== EXACT RUST API MAP (ORIGINAL STRUCT FIELDS & SIGNATURES) ===\n{_rust_api_map({rel: (ROOT / rel).read_text(encoding='utf-8') for rel in files if (ROOT / rel).exists()})}\n\n"
-        f"=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n{caller_ctx}\n\n{excerpts}\n\n"
         f"Output ONLY `REPLACE_FN: <existing_fn_name>` and/or `APPEND_CODE:` blocks (```rust fences). "
         f"UNIFIED DIFFS ARE FORBIDDEN on ALL files. Valid REPLACE_FN targets: "
         f"{', '.join(n for rel in files for n in _existing_fn_names((ROOT / rel).read_text(encoding='utf-8') if (ROOT / rel).exists() else ''))}. "
@@ -569,7 +591,14 @@ def ask_llm_to_fix_rust(files: dict, err: str, card: dict) -> str:
         f"existing signature to its original signature above and add a NEW wrapper in APPEND_CODE if needed. "
         f"Keep it SMALL (<120 lines). "
         f"Preserve ALL #[test] functions (including the new custom test) and sibling-binary signatures. "
-        f"No std::process/fs/net/env, extern \"C\", asm!, libc."
+        f"No std::process/fs/net/env, extern \"C\", asm!, libc.\n\n"
+        f"=== EXACT RUST API MAP (ORIGINAL STRUCT FIELDS & SIGNATURES) ===\n{_rust_api_map({rel: (ROOT / rel).read_text(encoding='utf-8') for rel in files if (ROOT / rel).exists()})}\n\n"
+        f"=== EXTERNAL CALLERS OF TARGET FUNCTIONS (keep signatures compatible) ===\n{caller_ctx}\n\n{excerpts}\n\n"
+        f"Your previous Rust patch failed `cargo check`. Fix ONLY the compile errors below.\n"
+        f"Mechanism goal: {card.get('name')} — {str(card.get('mechanism', ''))[:350]}\n"
+        f"COMPILER ERRORS (extracted error[EXXXX] blocks with file/line spans; sibling warnings stripped):\n"
+        f"{err_blocks}"
+        + _verified_fix_hint(err_blocks)
     )
     raw = _consult("rust_patch", payload)
     if raw.strip().startswith("CANNOT_PORT"):
@@ -698,9 +727,15 @@ def compile_with_retries(files: dict, card: dict, max_fixes: int = 3):
 
 
 def _consult_rust_temp(payload: str, temp: float) -> str:
-    """Ledger-compliant SiliconFlow rust_patch call at explicit temperature (Build 6 Best-of-4)."""
-    if lc._day_tokens() >= lc.DAILY_TOKEN_CAP:
-        raise SystemExit(f"LLM DAILY TOKEN CEILING REACHED ({lc._day_tokens()}/{lc.DAILY_TOKEN_CAP})")
+    """Best-of-4 call: SiliconFlow at explicit temp when available; else central OpenRouter/local fallback.
+
+    2026-12-18 fix: previously raised SystemExit at SiliconFlow's 2M cap (and died on 30001 balance),
+    killing Best-of-4 even though OpenRouter free lane + local :8088 + Living Cheatsheet were healthy.
+    """
+    if lc._day_tokens() >= lc.DAILY_TOKEN_CAP or os.environ.get("YP_RUST_TEMP_VIA_CONSULT", "0") == "1":
+        out = lc.consult("rust_patch", _sanitize_for_llm(payload))
+        lc._remember_generation("rust_patch", _sanitize_for_llm(payload), out)
+        return out
     body = json.dumps({
         "model": lc.MODELS["rust_patch"],
         "messages": [{"role": "system", "content": lc.SYSTEM_PROMPTS["rust_patch"] + "\nOutput ONLY REPLACE_FN: <existing_fn> and/or APPEND_CODE: blocks with ```rust fences (NO unified diffs, NO prose)."},
@@ -711,10 +746,20 @@ def _consult_rust_temp(payload: str, temp: float) -> str:
     }).encode()
     t0 = time.monotonic()
     req = urllib.request.Request(lc.API_URL, data=body, headers={"Content-Type": "application/json", "Authorization": "Bearer " + lc._load_key()})
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        d = json.loads(resp.read())
-    lc._log_usage("rust_patch", lc.MODELS["rust_patch"], "cloud", d.get("usage", {}), time.monotonic() - t0)
-    return d["choices"][0]["message"]["content"]
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            d = json.loads(resp.read())
+        lc._log_usage("rust_patch", lc.MODELS["rust_patch"], "cloud", d.get("usage", {}), time.monotonic() - t0)
+        content = d["choices"][0]["message"]["content"]
+        if d["choices"][0].get("finish_reason") != "length" and _extract_fn_blocks(content):
+            lc._remember_generation("rust_patch", _sanitize_for_llm(payload), content)
+            return content
+    except Exception as _sf_err:
+        lc._log_usage("rust_patch", lc.MODELS["rust_patch"], "cloud", {}, time.monotonic() - t0,
+                      escalated=True, extra={"error": type(_sf_err).__name__})
+    out = lc.consult("rust_patch", _sanitize_for_llm(payload))
+    lc._remember_generation("rust_patch", _sanitize_for_llm(payload), out)
+    return out
 
 
 _EXEMPLAR_MESH = None

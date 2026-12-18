@@ -21,6 +21,9 @@ ONE gate for every LLM call the organism makes:
 - PROPOSE-ONLY: this module never writes to the project tree. Callers decide what happens
   to the returned text; the sandbox / Court / human gates are unchanged.
 """
+import contextlib
+import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -162,11 +165,58 @@ def _privacy_gate(payload: str) -> str:
 # ---- Local server LLM (llama.cpp Qwen2.5-Coder-7B on 127.0.0.1:8088; user word 2026-12-14) ----
 LOCAL_API_URL = os.environ.get("YP_LOCAL_LLM_URL", "http://127.0.0.1:8088/v1/chat/completions")
 LOCAL_HEALTH_URL = LOCAL_API_URL.replace("/v1/chat/completions", "/health")
-LOCAL_MODEL_NAME = "local/Qwen2.5-Coder-7B-Instruct-Q4_K_M"
+# 2026-12-18: live :8088 serves run3c_fused_q4_k_m.gguf (was mislabeled Qwen2.5-Coder-7B).
+LOCAL_MODEL_NAME = os.environ.get("YP_LOCAL_MODEL_NAME", "local/run3c-fused-q4km")
+LOCAL_PROPS_URL = LOCAL_API_URL.replace("/v1/chat/completions", "/props")
+_PROPS_CACHE = {"ts": 0.0, "n_ctx": 8192}
 LOCAL_ENABLED = os.environ.get("YP_LOCAL_LLM", "1") == "1"
 LOCAL_FIRST_CLASSES = {"mechanism_extract", "gap_analysis", "ping", "scientist_plan", "rust_patch"}
 _LOCAL_MAX_OUT = {"ping": 16, "gap_analysis": 140, "mechanism_extract": 1200, "scientist_plan": 500, "rust_patch": 2500}
 _HEALTH_CACHE = {"ts": 0.0, "ok": False}
+
+
+_TOKEN_ROLLUP = {"key": None, "vals": {}}
+
+
+def _token_rollup() -> dict:
+    """Single pass over TOKEN_LOG, cached by (mtime_ns, size). O(1) on repeat cap checks."""
+    try:
+        st = TOKEN_LOG.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+    if _TOKEN_ROLLUP["key"] == key:
+        return _TOKEN_ROLLUP["vals"]
+    day_p = time.strftime("%Y-%m-%d")
+    mon_p = time.strftime("%Y-%m")
+    vals = {"day_cloud": 0, "mon_cloud": 0, "day_local": 0, "mon_local": 0}
+    try:
+        with TOKEN_LOG.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                    ts = rec.get("ts", "")
+                    in_day = ts.startswith(day_p)
+                    in_mon = ts.startswith(mon_p)
+                    if not in_mon:
+                        continue
+                    prov = rec.get("provider") or "cloud"
+                    tok = int(rec.get("total_tokens", 0) or 0)
+                    if prov == "local":
+                        vals["mon_local"] += tok
+                        if in_day:
+                            vals["day_local"] += tok
+                    elif prov in ("cloud", "siliconflow"):
+                        vals["mon_cloud"] += tok
+                        if in_day:
+                            vals["day_cloud"] += tok
+                except Exception:
+                    continue
+    except OSError:
+        return vals
+    _TOKEN_ROLLUP["key"] = key
+    _TOKEN_ROLLUP["vals"] = vals
+    return vals
 
 
 def _sum_tokens(since_prefix: str, local: bool) -> int:
@@ -176,6 +226,12 @@ def _sum_tokens(since_prefix: str, local: bool) -> int:
     SiliconFlow's 2M/day & 10M/month token ceilings. SiliconFlow stays capped; OpenRouter is
     governed by its own $0.25 credit floor + 429/402 model rotation.
     """
+    roll = _token_rollup()
+    if roll and since_prefix in (time.strftime("%Y-%m-%d"), time.strftime("%Y-%m")):
+        is_day = len(since_prefix) == 10
+        if local:
+            return roll["day_local" if is_day else "mon_local"]
+        return roll["day_cloud" if is_day else "mon_cloud"]
     if not TOKEN_LOG.exists():
         return 0
     total = 0
@@ -213,7 +269,7 @@ def _month_local_tokens() -> int:
     return _sum_tokens(time.strftime("%Y-%m"), local=True)
 
 
-def _log_usage(prompt_class: str, model: str, provider: str, usage: dict, latency_s: float, escalated: bool = False):
+def _log_usage(prompt_class: str, model: str, provider: str, usage: dict, latency_s: float, escalated: bool = False, extra: dict = None):
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "class": prompt_class,
            "model": model, "provider": provider,
            "prompt_tokens": int(usage.get("prompt_tokens", 0) or 0),
@@ -222,6 +278,8 @@ def _log_usage(prompt_class: str, model: str, provider: str, usage: dict, latenc
            "latency_s": round(latency_s, 2)}
     if escalated:
         rec["escalated_to_cloud"] = True
+    if extra:
+        rec.update(extra)
     TOKEN_LOG.parent.mkdir(parents=True, exist_ok=True)
     with TOKEN_LOG.open("a") as f:
         f.write(json.dumps(rec) + "\n")
@@ -270,6 +328,20 @@ def _blanket_observe(prompt_class: str, payload: str, provider: str, latency_s: 
         pass
 
 
+def _local_n_ctx() -> int:
+    now = time.monotonic()
+    if now - _PROPS_CACHE["ts"] < 60.0:
+        return _PROPS_CACHE["n_ctx"]
+    try:
+        with urllib.request.urlopen(LOCAL_PROPS_URL, timeout=1.5) as r:
+            props = json.loads(r.read())
+        n_ctx = int((props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx") or 8192)
+    except Exception:
+        n_ctx = 8192
+    _PROPS_CACHE.update({"ts": now, "n_ctx": n_ctx})
+    return n_ctx
+
+
 def _try_local(prompt_class: str, payload: str):
     """Returns usable local text, or None to escalate to cloud."""
     t0 = time.monotonic()
@@ -293,136 +365,302 @@ def _try_local(prompt_class: str, payload: str):
         body_dict["response_format"] = {"type": "json_object"}
     elif prompt_class == "gap_analysis":
         body_dict["stop"] = ["\n\n"]  # thought_loop expects TARGET/DESCRIPTION/RATIONALE lines
+    # Pre-flight context-fit guard (2026-12-18): 14k-token rust_patch prompts into an 8k server
+    # previously burned a queue slot and always HTTP-400'd. Skip immediately when over budget.
+    est_prompt_toks = (len(SYSTEM_PROMPTS[prompt_class]) + len(payload)) // 3 + 32
+    if est_prompt_toks + max_out + 64 > _local_n_ctx():
+        _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", {"prompt_tokens": est_prompt_toks},
+                   time.monotonic() - t0, escalated=True,
+                   extra={"skip_reason": "ctx_overflow", "n_ctx": _local_n_ctx(), "max_out": max_out})
+        return None
     body = json.dumps(body_dict).encode()
     timeout_s = 240 if prompt_class == "gap_analysis" else 900
     try:
         req = urllib.request.Request(LOCAL_API_URL, data=body, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             data = json.loads(resp.read())
-        content = data["choices"][0]["message"]["content"]
-        usable = _local_output_usable(prompt_class, content)
+        choice = data["choices"][0]
+        content = choice["message"]["content"]
+        finish = choice.get("finish_reason")
+        truncated = finish == "length"
+        usable = (not truncated) and _local_output_usable(prompt_class, content)
         _lat = time.monotonic() - t0
+        tim = data.get("timings") or {}
+        extra = {
+            "finish_reason": finish, "truncated": truncated,
+            "cache_n": tim.get("cache_n"), "draft_n": tim.get("draft_n"),
+            "draft_n_accepted": tim.get("draft_n_accepted"),
+            "prompt_per_second": tim.get("prompt_per_second"),
+            "predicted_per_second": tim.get("predicted_per_second"),
+        }
         _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", data.get("usage", {}),
-                   _lat, escalated=not usable)
+                   _lat, escalated=not usable, extra=extra)
+        _cs_observe_local(prompt_class, payload, data.get("usage", {}), tim, truncated)
         _blanket_observe(prompt_class, payload, "local", _lat, usable, escalated=not usable)
         return content if usable else None
-    except Exception:
+    except Exception as _le:
         _lat = time.monotonic() - t0
-        _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", {}, _lat, escalated=True)
+        _log_usage(prompt_class, LOCAL_MODEL_NAME, "local", {}, _lat, escalated=True,
+                   extra={"error": type(_le).__name__})
         _blanket_observe(prompt_class, payload, "local", _lat, False, escalated=True)
         _HEALTH_CACHE["ok"] = False
         return None
 
 
 
-def _vam_plan_wrap(prompt_class: str, payload: str):
-    """Opt-in (YP_VAM_WRAP=1) Verified Associative Memory hook for scientist_plan.
-
-    Returns (cached_content_or_None, record_fn). Fail-soft: any error disables VAM for this call.
-    Shortcut requires near-exact verified exemplar (top_exemplar_score >= 0.98) + verify_plan pass.
-    """
-    if os.environ.get("YP_VAM_WRAP", "0") != "1" or prompt_class != "scientist_plan":
-        return None, lambda _content: None
+def _cs_observe_local(prompt_class: str, payload: str, usage: dict, tim: dict, truncated: bool):
+    """Feed the Living Cheatsheet read/write trace + online speculation controller (fail-open)."""
     try:
-        import sys as _sys
-        from pathlib import Path as _Path
-        hlns = _Path("/root/yp_mind_train/hlns")
-        if str(hlns) not in _sys.path:
-            _sys.path.insert(0, str(hlns))
-        from yp_columns import LivingMesh, text_vector, EXTERNAL_SCHEMA
-        from living_wrap import verify_plan
-        mesh_path = hlns / "mesh_state" / "server_plans.ypc"
-        mesh = LivingMesh.load(mesh_path) if mesh_path.exists() else LivingMesh(base=64)
-        st = mesh.stats()
-        cols = {c["name"]: c["id"] for c in st.get("columns", [])}
-        cid = cols.get("scientist_plans")
-        if cid is None:
-            cid = mesh.add_column("scientist_plans", "planning",
-                                  centroid_text="scientist plan strict 9 key JSON lane target_files primary_ef rust ann vector search")
-        vec = text_vector(payload[:1200])
-        dec = mesh.route(payload[:1200], energy=0.85, vec=vec, target_col=cid)
-        exs = dec.get("exemplars") or []
-        if dec.get("shortcut_allowed") and exs and dec.get("top_exemplar_score", 0.0) >= 0.98:
-            cand = exs[0].get("payload", "")
-            ok, _, _ = verify_plan(cand)
-            if ok:
-                return cand, lambda _content: None
-
-        def _record(content: str):
-            try:
-                ok, _, _ = verify_plan(content)
-                if ok:
-                    mesh.record_outcome(cid, payload[:1200], content, "SCHEMA_9KEY_VERIFIED",
-                                        True, EXTERNAL_SCHEMA, vec=vec)
-                    mesh_path.parent.mkdir(parents=True, exist_ok=True)
-                    if not mesh.save(mesh_path):
-                        pass
-            except Exception:
-                pass
-        return None, _record
+        from yp_autonomic.living_cheatsheet import get_cheatsheet, sha256_text
+        cs = get_cheatsheet()
+        dn = int(tim.get("draft_n") or 0)
+        da = int(tim.get("draft_n_accepted") or 0)
+        pp = float(tim.get("prompt_per_second") or 0.0)
+        tg = float(tim.get("predicted_per_second") or 0.0)
+        cs.trace({
+            "kind": "local_write", "class": prompt_class, "prompt_sha": sha256_text(payload)[:16],
+            "prompt_tokens": usage.get("prompt_tokens", 0), "cache_n": tim.get("cache_n", 0),
+            "pp_tps": round(pp, 2), "tg_tps": round(tg, 2), "draft_n": dn, "draft_accepted": da,
+            "truncated": truncated,
+        })
+        if dn > 0 and tg > 0:
+            # Baseline single-token decode t/s ~= predicted_per_second / (1 + accepted/draft) * accept-adjusted;
+            # record raw accepted ratio and measured t/s against non-spec baseline (YP_BASELINE_TPS, default 2.5).
+            base_tps = float(os.environ.get("YP_BASELINE_TPS", "2.5"))
+            cs.record_speculation(prompt_class, dn, da, base_tps, tg)
     except Exception:
-        return None, lambda _content: None
+        pass
 
 
-def _vam_rust_wrap(prompt_class: str, payload: str):
-    """Opt-in (YP_VAM_WRAP=1) Two-Oracle VAM shortcut for rust_patch.
-    Hit requires >=0.98 exemplar cosine AND jailed `rustc --test` re-verification (living_wrap.verify_rust).
-    Writes admitted ONLY when jailed `rustc --test` passes (failed generations never grow mass)."""
-    if os.environ.get("YP_VAM_WRAP", "0") != "1" or prompt_class != "rust_patch":
-        return None, lambda _content: None
-    if os.environ.get("YP_VAM_RUST_WRAP", "1") != "1":
-        return None, lambda _content: None
+@contextlib.contextmanager
+def _file_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_p = path.with_suffix(path.suffix + ".lock")
+    with lock_p.open("w") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
+def _cs_verify_rust_cached(cand: str, verify_fn) -> bool:
+    """Skip recompiling identical Rust on repeat hits; still run jailed rustc on unseen code."""
+    try:
+        from yp_autonomic.living_cheatsheet import get_cheatsheet, sha256_text
+        cs = get_cheatsheet()
+        c_sha = sha256_text(cand)
+        e = cs.spans.peek(f"rust_compile:{c_sha}")
+        if e is not None and e.get("tier") == "verified":
+            cs.spans.get(f"rust_compile:{c_sha}")
+            return True
+        ok = bool(verify_fn(cand))
+        if ok:
+            cs.spans.put(f"rust_compile:{c_sha}", {"sha": c_sha}, importance=5, tier="verified")
+        return ok
+    except Exception:
+        return bool(verify_fn(cand))
+
+
+def _vam_wrap(prompt_class: str, payload: str):
+    """Unified Two-Oracle VAM + Living Cheatsheet hook (plans + rust_patch).
+
+    READ: (1) exact full-SHA256 verified cheatsheet hit -> instant return (no rustc recompile).
+          (2) LivingMesh semantic route >=0.98 + full-prompt SHA certificate match + verifier pass.
+    WRITE: schema/jailed-rustc pass -> candidate in cheatsheet + exemplar in LivingMesh.
+           Downstream campaign/sealed verdicts (record_cheatsheet_verdict) promote or inhibit.
+    Enterprise: cross-process flock, periodic mesh.tick(), full-prompt SHA anti-collision,
+    miss/reject telemetry, fail-open.
+    """
+    noop = lambda _content, _provider="unknown": None
+    if os.environ.get("YP_VAM_WRAP", "0") != "1":
+        return None, noop
+    if prompt_class not in ("scientist_plan", "rust_patch"):
+        return None, noop
+    if prompt_class == "rust_patch" and os.environ.get("YP_VAM_RUST_WRAP", "1") != "1":
+        return None, noop
+    t0 = time.monotonic()
     try:
         import sys as _sys
-        from pathlib import Path as _Path
-        hlns = _Path("/root/yp_mind_train/hlns")
+        from yp_autonomic.living_cheatsheet import get_cheatsheet, sha256_text
+        hlns = Path(os.environ.get("YP_HLNS_DIR", "/root/yp_mind_train/hlns"))
         if str(hlns) not in _sys.path:
             _sys.path.insert(0, str(hlns))
-        from yp_columns import LivingMesh, text_vector, EXTERNAL_COMPILER_TEST
-        from living_wrap import verify_rust, RUST_SYSTEM
+        from yp_columns import LivingMesh, text_vector, EXTERNAL_SCHEMA, EXTERNAL_COMPILER_TEST
+        from living_wrap import verify_plan, verify_rust
         import re as _re
-        rustc_bin = "/root/.cargo/bin/rustc" if _Path("/root/.cargo/bin/rustc").exists() else "rustc"
+
+        cs = get_cheatsheet()
+        p_sha = sha256_text(payload)
+        rustc_bin = "/root/.cargo/bin/rustc" if Path("/root/.cargo/bin/rustc").exists() else "rustc"
+        scratch = Path(os.environ.get("YP_VAM_SCRATCH", "/root/yp_mind_train/run3/scratch_vam"))
+        scratch.mkdir(parents=True, exist_ok=True)
+
         def _blocks_to_rust(txt: str) -> str:
             blocks = _re.findall(r'(?ms)^(?:REPLACE_FN:\s*[A-Za-z0-9_:<>]+|APPEND_CODE:[^\n]*)\s*\n```(?:rust|rs)?\s*\n(.*?)\n```', txt)
             return chr(10).join(blocks) if blocks else txt
 
-        mesh_path = hlns / "mesh_state" / "server_rust.ypc"
-        if mesh_path.exists():
-            mesh = LivingMesh.load(mesh_path)
-        else:
-            seed_p = hlns / "linux_out.ypc"
-            mesh = LivingMesh.load(seed_p) if seed_p.exists() else LivingMesh(base=64)
-        cols = {c["name"]: c["id"] for c in mesh.stats().get("columns", [])}
-        cid = cols.get("rust_kernels")
-        if cid is None:
-            cid = mesh.add_column("rust_kernels", "rust", centroid_text="std-only rust numerical kernel pub fn cfg test widened integer simd")
-        vec = text_vector(payload[:1200])
-        dec = mesh.route(payload[:1200], energy=0.85, vec=vec, target_col=cid)
-        exs = dec.get("exemplars") or []
-        scratch = _Path("/root/yp_mind_train/run3/scratch_vam")
-        scratch.mkdir(parents=True, exist_ok=True)
-        if dec.get("shortcut_allowed") and exs and dec.get("top_exemplar_score", 0.0) >= 0.98:
-            cand = exs[0].get("payload", "")
-            if cand.strip().startswith("REPLACE_FN:") or cand.strip().startswith("APPEND_CODE:"):
-                ok_v, _, _ = verify_rust(_blocks_to_rust(cand), scratch, rustc_bin=rustc_bin)
-                if ok_v:
-                    return cand, lambda _content: None
-        def _record(content: str):
+        def _verify_plan_fast(txt: str) -> bool:
+            return bool(verify_plan(txt)[0])
+
+        def _verify_rust_full(txt: str) -> bool:
+            ok_v, _, _ = verify_rust(_blocks_to_rust(txt), scratch, rustc_bin=rustc_bin)
+            return bool(ok_v)
+
+        def _verify_hit(txt: str) -> bool:
+            if prompt_class == "scientist_plan":
+                return _verify_plan_fast(txt)
+            return _cs_verify_rust_cached(txt, _verify_rust_full)
+
+        # (1) Living Cheatsheet exact-SHA verified shortcut (cross-session, locked, merged).
+        exact_hit = cs.lookup(prompt_class, payload, verify_fn=_verify_hit)
+        if exact_hit is not None:
+            cs.trace({"kind": "cheatsheet_hit", "class": prompt_class, "tier": "exact_sha",
+                      "latency_ms": round((time.monotonic() - t0) * 1000, 3)})
+            return exact_hit, noop
+
+        # (2) LivingMesh route under cross-process flock.
+        mesh_path = hlns / "mesh_state" / ("server_plans.ypc" if prompt_class == "scientist_plan" else "server_rust.ypc")
+        col_name = "scientist_plans" if prompt_class == "scientist_plan" else "rust_kernels"
+        proof = EXTERNAL_SCHEMA if prompt_class == "scientist_plan" else EXTERNAL_COMPILER_TEST
+        verify_fn = _verify_plan_fast if prompt_class == "scientist_plan" else _verify_rust_full
+        vec_input = payload[:4000]
+        vec = text_vector(vec_input)
+
+        with _file_lock(mesh_path):
+            if mesh_path.exists():
+                mesh = LivingMesh.load(mesh_path)
+            elif prompt_class == "rust_patch" and (hlns / "linux_out.ypc").exists():
+                mesh = LivingMesh.load(hlns / "linux_out.ypc")
+            else:
+                mesh = LivingMesh(base=64)
+            cols = {c["name"]: c["id"] for c in mesh.stats().get("columns", [])}
+            cid = cols.get(col_name)
+            if cid is None:
+                seed_txt = ("scientist plan strict 9 key JSON lane target_files primary_ef rust ann vector search"
+                            if prompt_class == "scientist_plan" else
+                            "std-only rust numerical kernel pub fn cfg test widened integer simd")
+                cid = mesh.add_column(col_name, "planning" if prompt_class == "scientist_plan" else "rust",
+                                      centroid_text=seed_txt)
+            dec = mesh.route(vec_input, energy=0.85, vec=vec, target_col=cid)
+            exs = dec.get("exemplars") or []
+            reason = "pulse_died" if dec.get("pulse_died") else (
+                "inhibited" if dec.get("inhibited") else (
+                    "low_score" if dec.get("top_exemplar_score", 0.0) < 0.98 else "no_shortcut"))
+            if dec.get("shortcut_allowed") and exs and dec.get("top_exemplar_score", 0.0) >= 0.98:
+                top = exs[0]
+                cand = top.get("payload", "")
+                cert = str(top.get("certificate", ""))
+                # Anti-collision law: legacy prefix-only exemplars (no SHA certificate) must NOT
+                # shortcut a different prompt that merely shares the first 1,200 chars.
+                if f"sha256={p_sha}" in cert:
+                    if verify_hit(cand):
+                        cs.record_verdict(prompt_class, payload, cand, "SEALED_PASS", reason="vam_hit")
+                        cs.trace({"kind": "cheatsheet_hit", "class": prompt_class, "tier": "vam_mesh",
+                                  "latency_ms": round((time.monotonic() - t0) * 1000, 3)})
+                        return cand, noop
+                    try:
+                        mesh.inhibit_exemplar(cid, top["pap_hex"]) if isinstance(top.get("pap_hex"), str) else None
+                    except Exception:
+                        pass
+                    reason = "verify_failed_inhibited"
+                else:
+                    reason = "sha_mismatch_semantic_only"
+
+        def _record(content: str, _provider: str = "unknown"):
+            if not content:
+                return
+            _remember_generation(prompt_class, payload, content)
             try:
-                if not (content.strip().startswith("REPLACE_FN:") or content.strip().startswith("APPEND_CODE:")):
+                if not verify_hit(content):
+                    cs.trace({"kind": "cheatsheet_write_reject", "class": prompt_class, "reason": "verify_failed"})
                     return
-                ok_v, _, _ = verify_rust(_blocks_to_rust(content), scratch, rustc_bin=rustc_bin)
-                if ok_v:
-                    mesh.record_outcome(cid, payload[:1200], content, "RUSTC_TEST_VERIFIED",
-                                        True, EXTERNAL_COMPILER_TEST, vec=vec)
+                # Stage-1 admission: candidate (or verified exact-SHA draft whose downstream gates still run).
+                cs.record_candidate(prompt_class, payload, content, source=_provider)
+                with _file_lock(mesh_path):
+                    m2 = LivingMesh.load(mesh_path) if mesh_path.exists() else mesh
+                    m2.tick()  # keep metabolic clock advancing (was frozen at 0)
+                    cert = ("SCHEMA_9KEY_VERIFIED" if prompt_class == "scientist_plan" else "RUSTC_TEST_VERIFIED") + f" sha256={p_sha}"
+                    m2.record_outcome(cid, vec_input, vec, content, cert, True, proof, vec=vec)
                     mesh_path.parent.mkdir(parents=True, exist_ok=True)
-                    mesh.save(mesh_path)
-            except Exception:
-                pass
+                    m2.save(mesh_path)
+                cs.trace({"kind": "cheatsheet_write", "class": prompt_class, "provider": _provider,
+                          "response_sha": sha256_text(content)[:16]})
+            except Exception as _rexc:
+                cs.trace({"kind": "cheatsheet_write_error", "class": prompt_class, "err": repr(_rexc)[:160]})
+
+        cs.trace({"kind": "cheatsheet_miss", "class": prompt_class, "reason": reason,
+                  "latency_ms": round((time.monotonic() - t0) * 1000, 3)})
         return None, _record
     except Exception:
-        return None, lambda _content: None
+        return None, noop
 
+
+_RECENT_BY_CLASS = {}
+_BY_RESP_SHA = {}
+
+
+def _remember_generation(prompt_class: str, payload: str, response: str) -> None:
+    if not response:
+        return
+    from collections import deque
+    q = _RECENT_BY_CLASS.setdefault(prompt_class, deque(maxlen=8))
+    q.append((payload, response))
+    _BY_RESP_SHA[hashlib.sha256(response.encode("utf-8", errors="replace")).hexdigest()] = (prompt_class, payload, response)
+    if len(_BY_RESP_SHA) > 128:
+        for k in list(_BY_RESP_SHA)[:32]:
+            _BY_RESP_SHA.pop(k, None)
+
+
+def record_response_verdict(prompt_class: str, response: str, verdict: str,
+                            reason: str = "", error_sig: str = "") -> None:
+    """Resolve original prompt by exact response SHA (or latest in-class) and feed verdict back."""
+    try:
+        if not response:
+            return
+        hit = _BY_RESP_SHA.get(hashlib.sha256(response.encode("utf-8", errors="replace")).hexdigest())
+        if hit is None:
+            q = _RECENT_BY_CLASS.get(prompt_class)
+            hit = (prompt_class, q[-1][0], response) if q else None
+        if hit is not None:
+            record_cheatsheet_verdict(hit[0], hit[1], response, verdict, reason=reason, error_sig=error_sig)
+    except Exception:
+        pass
+
+
+def record_cheatsheet_verdict(prompt_class: str, payload: str, response: str,
+                              verdict: str, reason: str = "", error_sig: str = "") -> None:
+    """Public write-back API for rust_sandbox / research_campaign (fail-open)."""
+    try:
+        from yp_autonomic.living_cheatsheet import get_cheatsheet
+        cs = get_cheatsheet()
+        cs.record_verdict(prompt_class, payload, response, verdict, reason=reason, error_sig=error_sig)
+        if str(verdict).upper() in ("FAIL", "NO-GAIN", "REJECT", "BENCH-FAILED") and os.environ.get("YP_VAM_WRAP", "0") == "1":
+            # Also inhibit the poisoned exemplar inside LivingMesh so it stops shortcutting.
+            hlns = Path(os.environ.get("YP_HLNS_DIR", "/root/yp_mind_train/hlns"))
+            import sys as _sys
+            if str(hlns) not in _sys.path:
+                _sys.path.insert(0, str(hlns))
+            from yp_columns import LivingMesh
+            p_sha = hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
+            for fname, col_name in (("server_rust.ypc", "rust_kernels"), ("server_plans.ypc", "scientist_plans")):
+                mp = hlns / "mesh_state" / fname
+                if not mp.exists():
+                    continue
+                try:
+                    with _file_lock(mp):
+                        m = LivingMesh.load(mp)
+                        cid = next((c["id"] for c in m.stats().get("columns", []) if c["name"] == col_name), None)
+                        if cid is None:
+                            continue
+                        from yp_columns import text_pap
+                        # Direct exact-PAP inhibition (never rely on top-N burst list truncation).
+                        m.inhibit_exemplar(cid, text_pap(payload[:4000]).hex())
+                        m.save(mp)
+                except Exception:
+                    continue
+    except Exception:
+        pass
 
 
 # ===================== OpenRouter rotation + failover (2026-12-17, user word) =====================
@@ -777,17 +1015,17 @@ def consult(prompt_class: str, payload: str) -> str:
     if prompt_class not in MODELS:
         raise ValueError(f"unknown prompt_class {prompt_class!r}; allowed: {sorted(MODELS)}")
     payload = _privacy_gate(payload)
-    _vam_cached, _vam_record = _vam_plan_wrap(prompt_class, payload)
-    if _vam_cached is None and prompt_class == "rust_patch":
-        _vam_cached, _vam_record = _vam_rust_wrap(prompt_class, payload)
+    _t_consult = time.monotonic()
+    _vam_cached, _vam_record = _vam_wrap(prompt_class, payload)
     if _vam_cached is not None:
-        _log_usage(prompt_class, "vam/yp-columns-reflex", "local", {}, 0.0, escalated=False)
+        _log_usage(prompt_class, "vam/yp-columns-reflex", "local", {}, time.monotonic() - _t_consult,
+                   escalated=False, extra={"cheatsheet_hit": True}) 
         return _vam_cached
     # 1. Local-first for high-volume classes — works even when the cloud daily/monthly cap is hit!
     if LOCAL_ENABLED and prompt_class in LOCAL_FIRST_CLASSES and _local_healthy():
         local_text = _try_local(prompt_class, payload)
         if local_text is not None:
-            _vam_record(local_text)
+            _vam_record(local_text, "local")
             return local_text
     # 2. Cloud path — SiliconFlow stays capped (2M/day, 10M/month); OpenRouter is UNCAPPED (user 2026-12-18).
     # When SiliconFlow hits its cap (or is out of balance), SKIP SiliconFlow — never halt the brain —
@@ -828,7 +1066,7 @@ def consult(prompt_class: str, payload: str) -> str:
                 _log_usage(prompt_class, MODELS[prompt_class], "cloud", data.get("usage", {}), _lat)
                 _blanket_observe(prompt_class, payload, "cloud", _lat, True, escalated=False)
                 _content = data["choices"][0]["message"]["content"]
-                _vam_record(_content)
+                _vam_record(_content, "cloud")
                 return _content
             except urllib.error.HTTPError as e:
                 last_err = e
@@ -843,13 +1081,13 @@ def consult(prompt_class: str, payload: str) -> str:
     # OpenRouter rotation + instant per-model failover (UNCAPPED free lane -> credit-floor-guarded paid lane)
     _or_text, _or_why = _try_openrouter(prompt_class, payload)
     if _or_text is not None:
-        _vam_record(_or_text)
+        _vam_record(_or_text, "openrouter")
         return _or_text
     # Final safety net: local :8088 (if enabled & healthy)
     if LOCAL_ENABLED and _local_healthy():
         _loc = _try_local(prompt_class, payload)
         if _loc is not None:
-            _vam_record(_loc)
+            _vam_record(_loc, "local")
             return _loc
     if _sf_cap_reason:
         raise RuntimeError(f"{_sf_cap_reason}; openrouter={_or_why}; local unavailable")

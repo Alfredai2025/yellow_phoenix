@@ -46,7 +46,10 @@ def _parse_json(raw: str) -> dict:
     i, j = s.find("{"), s.rfind("}")
     if i >= 0 and j > i:
         s = s[i:j + 1]
-    return json.loads(s)
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"truncated_or_invalid_json: {e}") from e
 
 
 def design_experiment(card: dict, rag_hint: str = "") -> dict:
@@ -72,16 +75,22 @@ def design_experiment(card: dict, rag_hint: str = "") -> dict:
     lib_hint = precedent.library_context(card)
     recalled = ((lib_hint + "\n\n") if lib_hint else "") + organs.recall_similar_experiments(card, k=3)
     laws = "\n".join(f"- {law}" for law in organs.GEOMATH_LAWS)
+    # Static-first ordering (2026-12-18 Living Cheatsheet): constitution + output contract FIRST
+    # (identical across cards -> llama.cpp prefix cache hit), dynamic card brief LAST (recency).
     payload = (
-        "RIVAL MECHANISM CARD:\n" + json.dumps(brief, ensure_ascii=False)
-        + "\n\nGEOMATH CONSTITUTION (your hypothesis MUST obey all 3 laws and name the primary law it exploits):\n" + laws
+        "GEOMATH CONSTITUTION (your hypothesis MUST obey all 3 laws and name the primary law it exploits):\n" + laws
+        + "\n\nAdd two keys to your JSON: \"geomath_law\": \"LAW-GEOMATH-1|2|3 — how this obeys all three\", "
+          "\"not_a_grave_because\": \"why this is not a repeat of a recalled/graveyard failure\". "
+          "Output ONLY the strict 9-key JSON plan object (no prose)."
         + ("\n\nFULL VECTOR RAG (SemanticMemory / YPEngine library recall):\n" + rag_hint if rag_hint else "")
         + "\n\nRECALLED SIMILAR PAST EXPERIMENTS + VALIDATED CGT MATH LENSES (from Yellow's own memory):\n" + recalled
         + "\n\nRECENT LAB NOTEBOOK LESSONS (do not repeat failed approaches unchanged):\n" + load_notebook_lessons()
-        + "\n\nAdd two keys to your JSON: \"geomath_law\": \"LAW-GEOMATH-1|2|3 — how this obeys all three\", "
-          "\"not_a_grave_because\": \"why this is not a repeat of a recalled/graveyard failure\"."
+        + "\n\nRIVAL MECHANISM CARD:\n" + json.dumps(brief, ensure_ascii=False)
     )
-    plan = _parse_json(lc.consult("scientist_plan", organs.sanitize_for_llm(payload)))
+    clean_payload = organs.sanitize_for_llm(payload)
+    raw_plan = lc.consult("scientist_plan", clean_payload)
+    lc._remember_generation("scientist_plan", clean_payload, raw_plan)
+    plan = _parse_json(raw_plan)
     if plan.get("_skip"):
         return plan
     plan["recalled_context"] = recalled[:800]
