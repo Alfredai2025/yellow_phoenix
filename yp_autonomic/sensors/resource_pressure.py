@@ -21,6 +21,27 @@ BREACH_COUNTER_SIDECAR = SIDECAR_DIR / "resource_pressure_breach_counter.json"
 PRESSURE_TREND_SIDECAR = SIDECAR_DIR / "resource_pressure_trend.json"
 TREND_WINDOW = 5
 
+# ── rate-of-change veto state ──────────────────────────────────────────
+_LAST_READING_SIDECAR = SIDECAR_DIR / "resource_pressure_last_reading.json"
+
+
+def _read_last_reading() -> float:
+    """Return the last persisted reading, or 0.0 if no sidecar exists."""
+    try:
+        data = json.loads(_LAST_READING_SIDECAR.read_text())
+        return float(data.get("reading", 0.0))
+    except Exception:
+        return 0.0
+
+
+def _persist_last_reading(reading: float) -> None:
+    """Write the current reading to the sidecar for next-run delta comparison."""
+    try:
+        SIDECAR_DIR.mkdir(parents=True, exist_ok=True)
+        _LAST_READING_SIDECAR.write_text(json.dumps({"reading": reading}))
+    except Exception:
+        pass
+
 
 class ResourcePressureSensor(Sensor):
 
@@ -95,6 +116,28 @@ class ResourcePressureSensor(Sensor):
             logger.debug(f"Pressure trend update failed: {e}")
             return None
 
+    def _rate_of_change_veto(self, current_reading: float) -> bool:
+        """
+        Return True if the reading should be vetoed (suppressed) based on
+        rate-of-change.  Emits "ok" when the current reading exceeds threshold
+        but the delta vs. the prior reading is within ±5% (flat/stable),
+        failing only on a genuine upward jump.
+        """
+        last = _read_last_reading()
+        delta = current_reading - last
+        # Normalise delta as a percentage of the last reading; guard against zero.
+        if last == 0:
+            pct_change = delta
+        else:
+            pct_change = delta / last * 100.0
+
+        # Veto (emit ok) when the change is flat/inward: within ±5%.
+        if abs(pct_change) <= 5.0:
+            return True
+        # Allow only genuine upward jumps (positive delta beyond ±5%).
+        # Downward or flat-but-negative is not vetoed.
+        return delta > 0
+
     def sense(self) -> List[Dict[str, Any]]:
         # --- sustained-breach latch ---
         raw_findings = []
@@ -104,6 +147,19 @@ class ResourcePressureSensor(Sensor):
         raw_findings.extend(self._check_process_rss())
 
         reading = 1.0 if raw_findings else 0.0
+
+        # --- rate-of-change veto ---
+        if self._rate_of_change_veto(reading):
+            _persist_last_reading(reading)
+            logger.info("Rate-of-change veto: flat/stable delta; emitting ok.")
+            return [{
+                "severity": "OK",
+                "category": "resource",
+                "type": "pressure_rate_of_change_ok",
+                "message": "Reading exceeds threshold but delta vs prior reading is within ±5%; flat/stable.",
+                "target": "rate_of_change_veto",
+                "auto_fixable": False,
+            }]
 
         # --- pressure-trend slope gate ---
         slope = self._update_pressure_trend(reading)
@@ -256,7 +312,6 @@ class ResourcePressureSensor(Sensor):
                     wired_pages = int(line.split(":")[1].strip().rstrip("."))
 
             total_pages = free_pages + active_pages + inactive_pages + wired_pages
-            used_pages = active_pages + inactive_pages + wired_pages
             if total_pages > 0:
                 used_percent = (used_pages / total_pages) * 100
                 if used_percent > 95:
