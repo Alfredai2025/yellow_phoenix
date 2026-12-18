@@ -11,3 +11,4 @@
 0.07.789.929 I srv  server_on_li: listening on http://127.0.0.1:60117
 0.08.594.928 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
 0.08.595.072 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+2.33.626.751 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   2048, progress = 0.32, t = 145.03 s / 14.12 tokens per second
