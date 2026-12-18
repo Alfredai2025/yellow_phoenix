@@ -1,0 +1,8 @@
+0.00.004.874 I srv  llama_server: initializing ...
+0.00.008.602 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.009.040 I srv  init_listene: The UI is disabled
+0.00.009.060 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.009.338 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.011.347 I srv    load_model: loading model '/root/yp_mind_train/gguf/run3c_fused_q4_k_m.gguf'
+0.01.103.390 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.01.517.820 I cmn          init: llama threadpool init, n_threads = 2
