@@ -257,7 +257,7 @@ class EncoderDriftSensor(Sensor):
                     "severity": "INFO",
                     "category": "encoder",
                     "type": "encoder_drift",
-                    "message": f"encoder_drift: gap={gap:.4f} (n={min_sample})",
+                    "message": f"encoder_drift: soft-unknown (no baseline, {n} vectors)",
                     "target": "itq_encoder",
                     "auto_fixable": False,
                     "status": "unknown",
