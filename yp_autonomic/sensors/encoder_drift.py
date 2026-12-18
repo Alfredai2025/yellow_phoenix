@@ -77,6 +77,7 @@ class EncoderDriftSensor(Sensor):
         findings = []
         findings.extend(self._check_latest_benchmark())
         findings.extend(self._check_drift_trend())
+        findings.extend(self._check_encoder_drift_heldout())
         return findings
 
     def _check_latest_benchmark(self) -> List[Dict]:
