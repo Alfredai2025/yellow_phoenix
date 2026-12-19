@@ -231,10 +231,10 @@ class EncoderDriftSensor(Sensor):
                         "type": "embedding_shift",
                         "message": f"R@1 declining for 5 consecutive benchmarks: {recent[0]:.1%} → {recent[-1]:.1%}",
                         "target": "itq_encoder",
-        "auto_fixable": False,
-        "trend": "declining",
-        "scores": [round(s, 4) for s in recent],
-    })
+                        "auto_fixable": False,
+                        "trend": "declining",
+                        "scores": [round(s, 4) for s in recent],
+                    })
         except Exception as e:
             logger.debug(f"Drift trend check failed: {e}")
         return findings
