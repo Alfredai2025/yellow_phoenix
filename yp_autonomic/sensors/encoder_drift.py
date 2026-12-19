@@ -252,7 +252,6 @@ class EncoderDriftSensor(Sensor):
             n = len(vectors)
             min_sample = 10
             if n < min_sample:
-                # Emit heldout gap with status unknown and exit 0
                 gap = self._heldout_gap(vectors, k=5, n=min_sample)
                 findings.append({
                     "severity": "INFO",
