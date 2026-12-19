@@ -126,7 +126,7 @@ class EncoderDriftSensor(Sensor):
                     "target": "search_pipeline",
                     "auto_fixable": False,
                     "latency_p50_ms": round(latency_p50, 2),
-                    "latency_p95_ms": round(latency_p95, 2),
+                    "latency_p95_ms": round(latency_p595, 2),
                 })
         except Exception as e:
             logger.debug(f"Benchmark read failed: {e}")
