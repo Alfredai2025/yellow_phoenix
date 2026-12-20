@@ -289,6 +289,56 @@ class EncoderDriftSensor(Sensor):
             logger.debug(f"Heldout gap check failed: {e}")
         return findings
 
+    def _check_encoder_drift_heldout_soft_unknown(self) -> List[Dict]:
+        """When drift probe has no scored baseline (null score), emit soft-unknown and return 'unknown' status; exit 0."""
+        findings = []
+        try:
+            if not self._bench_path.exists():
+                return findings
+            data = json.loads(self._bench_path.read_text())
+            vectors = data.get("indexed_vectors", [])
+            if not isinstance(vectors, list):
+                vectors = []
+            n = len(vectors)
+            # NEW: emit soft-unknown when scored baseline is null (no indexed vectors or empty)
+            if n == 0:
+                findings.append({
+                    "severity": "INFO",
+                    "category": "encoder",
+                    "type": "encoder_drift",
+                    "message": f"encoder_drift: soft-unknown (no baseline, {n} vectors)",
+                    "target": "itq_encoder",
+                    "auto_fixable": False,
+                    "status": "unknown",
+                })
+                return findings
+            min_sample = 10
+            if n < min_sample:
+                findings.append({
+                    "severity": "INFO",
+                    "category": "encoder",
+                    "type": "encoder_drift",
+                    "message": f"encoder_drift: soft-unknown (no baseline, {n} vectors)",
+                    "target": "itq_encoder",
+                    "auto_fixable": False,
+                    "status": "unknown",
+                })
+                return findings
+            # Sample every Nth indexed vector (N=min_sample)
+            gap = self._heldout_gap(vectors, k=5, n=min_sample)
+            findings.append({
+                "severity": "INFO",
+                "category": "encoder",
+                "type": "encoder_drift",
+                "message": f"encoder_drift: gap={gap:.4f} (n={min_sample})",
+                "target": "itq_encoder",
+                "auto_fixable": False,
+                "status": "known",
+            })
+        except Exception as e:
+            logger.debug(f"Heldout gap check failed: {e}")
+        return findings
+
 
 def _check_encoder_drift_heldout_soft_unknown(self) -> List[Dict]:
     """When drift probe has no scored baseline (null score), emit soft-unknown and return 'unknown' status; exit 0."""
