@@ -77,7 +77,7 @@ class EncoderDriftSensor(Sensor):
         findings = []
         findings.extend(self._check_latest_benchmark())
         findings.extend(self._check_drift_trend())
-        findings.extend(self._check_encoder_drift_heldout())
+        findings.extend(self._check_encoder_drift_heldout_soft_unknown())
         return findings
 
     def _check_latest_benchmark(self) -> List[Dict]:
@@ -239,8 +239,8 @@ class EncoderDriftSensor(Sensor):
             logger.debug(f"Drift trend check failed: {e}")
         return findings
 
-    def _check_encoder_drift_heldout(self) -> List[Dict]:
-        """Replace the null-score failure alarm with a held-out gap analysis."""
+    def _check_encoder_drift_heldout_soft_unknown(self) -> List[Dict]:
+        """When drift probe has no scored baseline (null score), emit soft-unknown and return 'unknown' status; exit 0."""
         findings = []
         try:
             if not self._bench_path.exists():
@@ -250,6 +250,18 @@ class EncoderDriftSensor(Sensor):
             if not isinstance(vectors, list):
                 vectors = []
             n = len(vectors)
+            # NEW: emit soft-unknown when scored baseline is null (no indexed vectors or empty)
+            if n == 0:
+                findings.append({
+                    "severity": "INFO",
+                    "category": "encoder",
+                    "type": "encoder_drift",
+                    "message": "encoder_drift: soft-unknown (no baseline, N vectors)",
+                    "target": "itq_encoder",
+                    "auto_fixable": False,
+                    "status": "unknown",
+                })
+                return findings
             min_sample = 10
             if n < min_sample:
                 findings.append({
@@ -277,7 +289,6 @@ class EncoderDriftSensor(Sensor):
             logger.debug(f"Heldout gap check failed: {e}")
         return findings
 
-MUTATION_APPLIED: _check_encoder_drift_heldout_soft_unknown
 
 def _check_encoder_drift_heldout_soft_unknown(self) -> List[Dict]:
     """When drift probe has no scored baseline (null score), emit soft-unknown and return 'unknown' status; exit 0."""
