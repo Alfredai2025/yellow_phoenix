@@ -42,7 +42,7 @@ class EncoderDriftSensor(Sensor):
         sample_size = min(n, len(vectors))
         if sample_size < 2:
             return 0.0
-        # Select every Nth indexed to form the held-out set
+        # Select every Nth indexed vector to form the held-out set
         heldout_indices = list(range(0, len(vectors), n))[:sample_size]
         heldout_set = {i: vectors[i] for i in heldout_indices if isinstance(vectors[i], (list, tuple)) and len(vectors[i]) > 0}
         # Remaining indices form the reference corpus
@@ -288,7 +288,6 @@ class EncoderDriftSensor(Sensor):
         except Exception as e:
             logger.debug(f"Heldout gap check failed: {e}")
         return findings
-
 
 def _check_encoder_drift_heldout_soft_unknown(self) -> List[Dict]:
     """When drift probe has no scored baseline (null score), emit soft-unknown and return 'unknown' status; exit 0."""
