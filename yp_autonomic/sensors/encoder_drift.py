@@ -289,6 +289,7 @@ class EncoderDriftSensor(Sensor):
             logger.debug(f"Heldout gap check failed: {e}")
         return findings
 
+
 def _check_encoder_drift_heldout_soft_unknown(self) -> List[Dict]:
     """When drift probe has no scored baseline (null score), emit soft-unknown and return 'unknown' status; exit 0."""
     findings = []
@@ -328,12 +329,12 @@ def _check_encoder_drift_heldout_soft_unknown(self) -> List[Dict]:
         gap = self._heldout_gap(vectors, k=5, n=min_sample)
         findings.append({
             "severity": "INFO",
-                "category": "encoder",
-                "type": "encoder_drift",
-                "message": f"encoder_drift: gap={gap:.4f} (n={min_sample})",
-                "target": "itq_encoder",
-                "auto_fixable": False,
-                "status": "known",
+            "category": "encoder",
+            "type": "encoder_drift",
+            "message": f"encoder_drift: gap={gap:.4f} (n={min_sample})",
+            "target": "itq_encoder",
+            "auto_fixable": False,
+            "status": "known",
         })
     except Exception as e:
         logger.debug(f"Heldout gap check failed: {e}")
