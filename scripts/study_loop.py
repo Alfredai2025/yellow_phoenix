@@ -495,6 +495,12 @@ def main():
                 say("pace=wake — state changed during guard sleep")
             continue
         started = one_beat(st)
+        try:
+            sys.path.insert(0, "/root/yellow_phoenix/scripts")
+            import atlas_tickets
+            atlas_tickets.beat()
+        except Exception as _e:
+            say(f"atlas_tickets beat skipped: {_e}")
         _refresh(st)
         pace, delay, why = decide_pace(st, started)
         say(f"pace={pace} next={int(delay)}s {why}")
