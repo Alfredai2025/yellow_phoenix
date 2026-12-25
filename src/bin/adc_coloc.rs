@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // adc_coloc.rs — build layer-0 colocated code blocks (QG-style, 2026-10-15).
 // For every graph node, concatenates its layer-0 neighbors' 96B code rows
 // in edge order, so the walk reads one sequential block per expansion.

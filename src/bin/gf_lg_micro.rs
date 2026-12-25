@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // gf_lg_micro.rs — LEECH-GOLAY L1 STAGE: per-query quantizer decode-cost
 // micro-bench (the exact nearest-point encode a query would pay in the
 // prep phase). SCOUT (M3 Pro single core; Xeon-equiv = /2.4, silicon

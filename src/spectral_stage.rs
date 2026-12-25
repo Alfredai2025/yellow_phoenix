@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 //! spectral_stage.rs — Stage 1: spectral dot product re-rank and anomaly detection.

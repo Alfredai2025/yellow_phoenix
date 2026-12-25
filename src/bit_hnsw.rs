@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 //! bit_hnsw.rs — 1-bit popcount navigation engine (BUILD PIVOT gate build,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // fusion_bench.rs — P21 FUSION: crown route proposes -> exact L2 verify.
 // The design Entries 809-810 elected: hybrid's missing proposer (crown route,
 // 0.94-0.98 coverage, P17) + crown's missing ordering (exact verify, nearly

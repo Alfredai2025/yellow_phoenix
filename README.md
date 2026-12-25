@@ -27,10 +27,8 @@ commit messages retain the old names and refer to the same components.
 
 ## License
 
-Dual-licensed by the sole copyright holder (Marc John Sawyer):
-
-- [AGPL-3.0-or-later](LICENSE) for open-source use and research
-- [Commercial license](COMMERCIAL.md) available for closed-source products
+[Apache-2.0](LICENSE) — free for everyone, including closed-source and
+commercial use. See [COMMERCIAL.md](COMMERCIAL.md) for support and consulting.
 
 External contributions require the [CLA](CLA.md).
-Every source file carries an `SPDX-License-Identifier: AGPL-3.0-or-later` header.
+Every source file carries an `SPDX-License-Identifier: Apache-2.0` header.

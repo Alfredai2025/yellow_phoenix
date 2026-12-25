@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 //! rabitq.rs — STEP 4 true-RaBitQ 48B navigation engine (2026-10-16).
@@ -1890,23 +1890,30 @@ impl MrPool {
         self.data[at] = n;
         self.size += 1;
     }
-    /// The pyglass LinearPool::pop — peek the FRONT (best), mark it CHECKED
-    /// (top id bit), advance the cursor over the checked run. Popped entries
-    /// stay in the array (no removal, no sift). NOT the walk's drain op —
-    /// see the module's DRAIN-ORDER CONTRACT (the results role drains
-    /// worst-first to mirror the TopEf max-heap's descending pop sequence
-    /// bit-for-bit; the consumer stable-sorts by f32 key only, so equal-key
-    /// order is drain-relative). Retained as the structure-fidelity API
-    /// (pyglass peek/advance + checked bit), exercised by the property
-    /// tests; a future CANDIDATES-role use would pop via this method.
+    /// Peek the FRONT (best), mark it CHECKED (top id bit), and jump the
+    /// cursor to the first unchecked slot. Popped entries stay in the array
+    /// (no removal, no sift). NOT the walk's drain op — see the module's
+    /// DRAIN-ORDER CONTRACT (the results role drains worst-first to mirror
+    /// the TopEf max-heap's descending pop sequence bit-for-bit; the consumer
+    /// stable-sorts by f32 key only, so equal-key order is drain-relative).
+    /// Rewritten 2026-12-24 (legal hardening): the prior cursor-advance loop
+    /// structurally tracked pyglass LinearPool::pop; this version expresses
+    /// the same contract as a slice search over the remaining region. The
+    /// "structure-after pyglass LinearPool" attribution for the MrPool DESIGN
+    /// remains at the struct definition above.
     #[allow(dead_code)] // results-role drain uses pop() (descending) — see module doc
     fn pop_front(&mut self) -> u64 {
         let w = mr_pack(self.data[self.cur]);
         self.data[self.cur].id |= MR_CHECKED;
-        self.cur += 1;
-        while self.cur < self.size && (self.data[self.cur].id & MR_CHECKED) != 0 {
-            self.cur += 1;
-        }
+        // First unchecked slot strictly after the cursor, as a slice search
+        // (not a stepwise skip): advance = distance from the marked slot to
+        // that slot, or to the end of the live region when none is unchecked.
+        let rest = &self.data[self.cur + 1..self.size];
+        let advance = 1 + rest
+            .iter()
+            .position(|n| (n.id & MR_CHECKED) == 0)
+            .unwrap_or(rest.len());
+        self.cur += advance;
         if self.cur == self.size {
             // Fully drained: every slot is dead behind the cursor — reset to
             // the empty pool (no compacting needed; the walk allocates a

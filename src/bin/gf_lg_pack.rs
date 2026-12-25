@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // gf_lg_pack.rs — LEECH-GOLAY L1 STAGE: pack the 1M-vector SIFT payload.
 //
 // INPUT:  sigma-normalized unit-rotated payload o_norm.f32 (n x 128 f32,

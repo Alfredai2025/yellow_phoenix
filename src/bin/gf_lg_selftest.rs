@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // gf_lg_selftest.rs — LEECH-GOLAY L1 STAGE: construction self-tests.
 // Loud banners; exit 1 on ANY failure. Nothing downstream may run unless
 // every check here passes (chain gate).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // adc_micro.rs — ADC kernel microbench (2026-10-15): sizes the SIMD/ILP
 // kernel work for the 2-bit SQ walk. Mirrors bit1_micro.rs patterns:
 //   (a) single random candidate   (b) batch-8 random   (c) batch-32 sequential

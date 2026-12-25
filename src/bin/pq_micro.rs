@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // pq_micro.rs — NEON batch-32 kernel prototype for PQ96 (2026-10-15).
 // Validates the transposed-layout + vqtbl select kernel BEFORE engine
 // wiring. Patterns: (a) scalar row-major baseline (current engine), (b)

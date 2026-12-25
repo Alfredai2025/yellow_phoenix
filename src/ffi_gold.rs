@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // C FFI for the gold codec (iOS bench path). Thin: Rust owns the hot loop
 // (LUT build + gather-sum, multithreaded); Swift supplies queries and reads scores.
 

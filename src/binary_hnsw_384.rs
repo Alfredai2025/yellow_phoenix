@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 //! Native HNSW on 384-bit hashes — world-class build + query speed.

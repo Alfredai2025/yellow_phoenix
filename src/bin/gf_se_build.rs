@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 //
 // gf_se_build.rs — CELL #3 (protocol gf-se-v1, pre-reg ledger 2026-10-25 ~21:5x):

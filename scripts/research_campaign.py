@@ -292,12 +292,12 @@ def load_candidates(ledger: list) -> list:
         name = c.get("name", p.stem)
         if c.get("verdict") != "NEW-CANDIDATE":
             continue  # skips all BANKED and KILLED-DO-NOT-RETRY
-        if name in LOCALLY_BANKED_NAMES or name in tested_names:
-            continue
+        if (name in LOCALLY_BANKED_NAMES and not c.get("_operator_retest")) or (name in tested_names and not c.get("_operator_retest")):
+            continue  # 2026-12-22: flag-gated operator retest; default ledger rule unchanged
         if not is_allowed_target(str(c.get("target_rust_file") or "")):
             continue  # whole src/**/*.rs now allowed (query + build lanes)
         c["_path"] = str(p)
-        c["_priority"] = prio.get(name, (999, "POOL"))[0]
+        c["_priority"] = int(c.get("_priority_override") or prio.get(name, (999, "POOL"))[0])
         cards.append(c)
     cards.sort(key=lambda c: (c["_priority"], c["name"]))
     return cards
@@ -578,6 +578,15 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                     print(f"[PLAN] {card['name']}: lane={plan['lane']} targets={plan['target_files']} ef={plan['primary_ef']} — {plan['hypothesis'][:110]}", flush=True)
                     try:
                         files, why = rs.draft_patch(card, plan)
+                        if files is None and "hard-banned" in str(why):
+                            # 2026-12-23 council fix B2: one feedback retry on safety-screen refusal
+                            card2 = dict(card)
+                            card2["impl_sketch"] = (str(card.get("impl_sketch", "")) +
+                                " FEEDBACK: your previous draft was refused by the safety screen (" + str(why)[:120] +
+                                "). Rewrite WITHOUT that construct (use the existing in-memory/test helpers; NO file I/O at all).")
+                            files, why = rs.draft_patch(card2, plan)
+                            if files:
+                                print(f"[RETRY-AFTER-REFUSAL] {card['name']} draft accepted on feedback retry", flush=True)
                     except SystemExit:
                         raise
                     except Exception as _de:
@@ -631,6 +640,10 @@ def run_batch(batch: list, state: dict, bandit: dict, args) -> list:
                 _pre = sl.review_experiment(card, plan, _diff_txt[:12000], {"status": "pre_bench_audit", "stage": "pre_bench"})
                 if _pre.get("verdict") == "REJECT":
                     files, why = None, f"pre_bench_reviewer_rejected: {_pre.get('reason', '')[:220]}"
+                    try:
+                        cache_p.unlink(missing_ok=True)
+                    except Exception:
+                        pass
                     print(f"[PRE-BENCH-REJECT] {card['name']}: {_pre.get('reason', '')[:120]}", flush=True)
                     try:
                         lc.record_response_verdict("rust_patch", _diff_txt, "REJECT",

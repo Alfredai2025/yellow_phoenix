@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // onebit_bench.rs — P22: 1-bit two-tier pool filter on the fusion.
 // Route pool (67k) -> rank by 1-bit hamming (16B/doc, NEON CNT) -> keep top-K
 // -> exact L2 verify (f32 payload) -> top-10.

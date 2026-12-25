@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // vibe_bench.rs — P25: VIBE-protocol bench (k=100, recall@100 + QPS,
 // single core via YP_CROWN_THREADS=1). Fusion: crown route -> exact verify.
 // Usage: vibe_bench <pack> <payload.f32> <gt100.npy> [nq] [m] [w]

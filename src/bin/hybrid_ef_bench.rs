@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // hybrid_ef_bench.rs — P20 corrected test: adaptive ef per zone on the
 // PROPOSAL stage of the hybrid engine (binary HNSW proposes K -> exact f32
 // L2 verify of top-50 -> top-10). The 2026-10-05 anchor (easy 0.952 / hard

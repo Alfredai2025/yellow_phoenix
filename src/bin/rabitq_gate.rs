@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 // rabitq_gate.rs — STEP 4 paired recall/QPS gate (council build list v2 §6 Day 3,

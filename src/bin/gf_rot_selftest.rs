@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // gf_rot_selftest.rs — THE ROTATION PROGRAM (protocol gf-rot-v1, pre-reg
 // LOCKED ~/yp_ann/MEASUREMENT_LEDGER.md ~15:1x 2026-10-26): SELF-TESTS S1-S3.
 // S1 kissing extraction via the COMMITTED gf_lg::leech_kissing enumeration;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // gf_cg_prep_bench.rs — GF_CG CELL #5 (PREP AUDIT, 2026-10-26).
 // Standalone per-query PREP timer: the exact champion prep path
 // (Rabitq::prep: P@q matvec + qp/sum_qp + build_rq_prep gamma/NR2 tables),

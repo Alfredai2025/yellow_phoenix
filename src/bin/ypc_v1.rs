@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // ypc_v1.rs — YPC v1: graph on CROWN CODEC reconstruction.
 // Build: FloatHNSW m16 over the b4 pack's decoded vectors (navigation on
 // 129B-codes-worth of information = conversion 0.96 banked), then exact

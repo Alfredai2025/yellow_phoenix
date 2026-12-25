@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // pq_gate.rs — paired recall gate for the 2-bit SQ ADC walk engine
 // (CEILING-FIRST successor, 2026-10-15). ADC nav is self-space (codes are a
 // quantization of the payload itself; queries go in RAW — no rotation), so

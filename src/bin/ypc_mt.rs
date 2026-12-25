@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // ypc_mt.rs — YPC multi-thread throughput + AUTO-CALIBRATION (P26c).
 // Usage: ypc_mt <recon.f32> <payload.f32> <gt100.npy> <graph.bin> <pack> [nq] [d]
 // At startup the engine mini-sweeps T in {cores, cores+1, cores+2} on the

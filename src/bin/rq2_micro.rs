@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // rq2_micro.rs — NEON batch-32 scoring kernel for 2-bit RaBitQ codes (YPT2),
 // layer-1 microbench (2026-10-15). Mirrors pq_micro.rs. Uses the ENGINE's
 // kernel + prep (pams::rabitq) — single source of truth.

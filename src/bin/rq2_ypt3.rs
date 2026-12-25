@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // rq2_ypt3.rs — BUILDER BLOCK 9: YPT3 fused per-node records (2026-10-17).
 //
 // Mechanism-targeted fix from the definitive quiet profile (~/yp_ann/logs,

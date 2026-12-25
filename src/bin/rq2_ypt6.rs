@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // rq2_ypt6.rs — SIZE-DIAL PHASE 1 (b27, 2026-10-20): YPT3 fused per-node
 // records VERSION 3 — the code-width dial record builder.
 //

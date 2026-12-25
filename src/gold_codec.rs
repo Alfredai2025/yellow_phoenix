@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Yellow Phoenix — Gold codec backend ("Path 1": per-dimension kmeans codes).
 //
 // The map's verified winner (see yp_ann campaign, 2026-10): per-dim Lloyd

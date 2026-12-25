@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // u2_bench.rs — P24: 2-bit popcount-plane filter on the fusion.
 // Route pool -> rank by 2-plane bit-match (approximate; exact verify orders)
 // -> counting-sort select top-K -> exact L2 verify.

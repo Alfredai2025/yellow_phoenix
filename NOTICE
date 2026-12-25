@@ -7,3 +7,37 @@ see the RSLM directory for its license and notices.
 
 Yellow Phoenix is a trademark of Marc John Sawyer.
 The Apache License does not grant any rights to the trademark.
+
+This product includes mechanisms independently reimplemented in Rust from
+published papers and permissively-licensed open-source projects studied by the
+program. No third-party source code is copied into this tree; the following
+attributions record the algorithmic lineage:
+
+- glass / pyglass (https://github.com/zilliztech/pyglass), MIT License
+  (Copyright (c) 2023 zh Wang): sorted-array result pool structure (LinearPool
+  pattern), top-ef results-capacity semantics, load-time prefetch autotune
+  pattern, NSG graph-build architecture, SSG angular (cos-law) edge pruning.
+- hnswlib (https://github.com/nmslib/hnswlib), Apache-2.0: neighbor-selection
+  keep rule after getNeighborsByHeuristic2, reimplemented from the published
+  algorithm description.
+- DiskANN / Vamana (https://github.com/microsoft/DiskANN), MIT License
+  (Copyright (c) Microsoft Corporation): Vamana graph insertion and
+  RobustPrune alpha-RNG pruning, reimplemented from the published algorithm.
+- NGT (https://github.com/NGT-labs/NGT), Apache-2.0 (Copyright Yahoo Japan
+  Corporation / SAKURA internet Inc.): QG triangle-bound edge pruning and
+  epsilon exploration semantics.
+- SymphonyQG (https://github.com/gouyt13/SymphonyQG), Apache-2.0:
+  fast-Hadamard-transform random-sign rotation pattern.
+- cuvs (https://github.com/NVIDIA/cuvs), Apache-2.0: rank-based reorder/prune
+  and reverse-edge merge ideas.
+- Research papers whose ideas were reimplemented (no code used):
+  RaBitQ (SIGMOD 2024), ELPIS (VLDB 2023), Oguri & Matsui (arXiv:2402.04713),
+  Malkov & Yashunin (HNSW, IEEE TPAMI 2020).
+
+Patent non-assertion covenant: to the extent the copyright holder holds or
+later acquires any patent claims covering this software, those claims will
+not be asserted against any person whose use, reproduction, or distribution
+of this software complies with the Apache License, Version 2.0. This
+covenant does not grant any patent license beyond what the Apache License
+itself provides, and it terminates as to any party who initiates patent
+litigation alleging that this software infringes their patents.

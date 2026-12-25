@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // bit_gate.rs — THE COUNCIL RECALL GATE (BUILD PIVOT go/no-go, 2026-10-15).
 // Paired run on the EXISTING yahoo graph (topology shared, both engines):
 //   control: FloatHNSW (f32 nav, frozen engine, YPFL v2 graph)

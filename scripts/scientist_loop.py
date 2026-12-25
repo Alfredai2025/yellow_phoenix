@@ -72,8 +72,13 @@ def design_experiment(card: dict, rag_hint: str = "") -> dict:
     hit = precedent.lookup_validated_plan(card)
     if hit is not None:
         return hit
-    lib_hint = precedent.library_context(card)
-    recalled = ((lib_hint + "\n\n") if lib_hint else "") + organs.recall_similar_experiments(card, k=3)
+    if card.get("_operator_retest"):
+        rag_hint = ""  # 2026-12-23: retests follow the card spec only
+        lib_hint = ""
+        recalled = ""
+    else:
+        lib_hint = precedent.library_context(card)
+        recalled = ((lib_hint + "\n\n") if lib_hint else "") + organs.recall_similar_experiments(card, k=3)
     laws = "\n".join(f"- {law}" for law in organs.GEOMATH_LAWS)
     # Static-first ordering (2026-12-18 Living Cheatsheet): constitution + output contract FIRST
     # (identical across cards -> llama.cpp prefix cache hit), dynamic card brief LAST (recency).
@@ -84,7 +89,7 @@ def design_experiment(card: dict, rag_hint: str = "") -> dict:
           "Output ONLY the strict 9-key JSON plan object (no prose)."
         + ("\n\nFULL VECTOR RAG (SemanticMemory / YPEngine library recall):\n" + rag_hint if rag_hint else "")
         + "\n\nRECALLED SIMILAR PAST EXPERIMENTS + VALIDATED CGT MATH LENSES (from Yellow's own memory):\n" + recalled
-        + "\n\nRECENT LAB NOTEBOOK LESSONS (do not repeat failed approaches unchanged):\n" + load_notebook_lessons()
+        + "\n\nRECENT LAB NOTEBOOK LESSONS (do not repeat failed approaches unchanged):\n" + (load_notebook_lessons() if not card.get("_operator_retest") else "(operator retest: follow the RIVAL MECHANISM CARD only; notebook precedents intentionally withheld)")
         + "\n\nRIVAL MECHANISM CARD:\n" + json.dumps(brief, ensure_ascii=False)
     )
     clean_payload = organs.sanitize_for_llm(payload)
@@ -103,9 +108,12 @@ def design_experiment(card: dict, rag_hint: str = "") -> dict:
         files = [suggested if is_allowed_target(suggested)
                  else ("src/bin/pq_vamana.rs" if lane == "build" else "src/bin/glove_engine.rs")]
     files = files[:2]  # keep blast radius small
-    if lane == "build":
-        files = [f for f in files if f == "src/bin/pq_vamana.rs"] or ["src/bin/pq_vamana.rs"]
+    # 2026-12-23 council fix A: build lane may target any allowed file (the old clamp forced
+    # every build-lane card onto pq_vamana.rs, breaking glove2_kernel.rs kernel cards).
+    files = [f for f in files if is_allowed_target(f)] or files
     plan["lane"] = lane
+    if card.get("_operator_retarget") and is_allowed_target(card.get("target_rust_file", "")):
+        files = [card["target_rust_file"]]  # 2026-12-23: operator retest clamps to the re-scoped target
     plan["target_files"] = files
     ef = int(plan.get("primary_ef") or (512 if lane == "query" else 512))
     plan["primary_ef"] = ef if ef in (128, 256, 512, 1024, 2048, 5120) else 512

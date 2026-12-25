@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // pq_tcoloc.rs — build TRANSPOSED layer-0 coloc blocks for the NEON batch
 // kernel (2026-10-15). Per node: 96 groups x 32 lanes (padded), group-major.
 // Lane i < deg holds neighbor i's code; pad lanes duplicate edge[0] (their

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 //
 // gf_sp_relabel.rs — V9 SPECTRAL RELABEL (protocol gf-sp-v1): order the

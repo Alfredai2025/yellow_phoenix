@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // rq1_fidelity_g.rs — SIZE-DIAL 1b (b27, 2026-10-20): sub-48B 1-bit
 // batch-kernel fidelity check. For random corpus rows laid out as a
 // synthetic transposed block at the lane width (32 distinct lanes), compares

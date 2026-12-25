@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import time
+import urllib.parse
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -49,12 +50,37 @@ MODELS = {
     "ping": "deepseek-ai/DeepSeek-V4.1-Flash",
 }
 MAX_TOKENS = {"mutation_design": 6000, "gap_analysis": 3000, "mechanism_extract": 2500,
-              "mechanism_judge": 3000, "rust_patch": 6000, "scientist_plan": 2500, "ping": 8}
+              "mechanism_judge": 3000, "rust_patch": 16000, "scientist_plan": 2500, "ping": 8}
 # DeepSeek-V4 reasons by default; disable thinking for strict-JSON / unified-diff outputs
 EXTRA_BODY = {"mechanism_extract": {"enable_thinking": False},
               "mechanism_judge": {"enable_thinking": False},
               "rust_patch": {"enable_thinking": False},
               "scientist_plan": {"enable_thinking": False}}
+
+# 2026-12-22 Marc "use my kimi api key" (SiliconFlow 402, no credit): Kimi Code OAuth provider.
+KIMI_CRED_PATH = os.environ.get("YP_KIMI_CRED", "/root/.kimi-code/credentials/kimi-code.json")
+KIMI_CLIENT_ID = "17e5f671-d194-4dfb-9706-5516cb48c098"
+def _kimi_fresh_token() -> str:
+    c = json.load(open(KIMI_CRED_PATH))
+    if float(c.get("expires_at", 0)) < time.time() + 120:
+        req = urllib.request.Request(
+            "https://auth.kimi.com/api/oauth/token",
+            data=urllib.parse.urlencode({
+                "client_id": KIMI_CLIENT_ID,
+                "grant_type": "refresh_token",
+                "refresh_token": c["refresh_token"],
+            }).encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            nd = json.loads(r.read().decode())
+        c.update({"access_token": nd["access_token"],
+                  "refresh_token": nd.get("refresh_token") or c["refresh_token"],
+                  "expires_at": time.time() + float(nd.get("expires_in", 900))})
+        tmp = KIMI_CRED_PATH + ".tmp"
+        json.dump(c, open(tmp, "w"))
+        os.replace(tmp, KIMI_CRED_PATH)
+    return c["access_token"]
+
 MAX_PAYLOAD_CHARS = 50_000  # cost guard: sandbox takes full files; big targets stay human
 # 2026-12-13 user word (Goal #26 rival study): monthly cap raised 2M -> 10M; 1M/day stop unchanged
 MONTHLY_TOKEN_CAP = int(os.environ.get("LLM_MONTHLY_TOKEN_CAP", "10000000"))
@@ -1070,6 +1096,39 @@ def consult(prompt_class: str, payload: str) -> str:
     # 2. Cloud path — SiliconFlow stays capped (2M/day, 10M/month); OpenRouter is UNCAPPED (user 2026-12-18).
     # When SiliconFlow hits its cap (or is out of balance), SKIP SiliconFlow — never halt the brain —
     # and route to OpenRouter -> local :8088.
+    # 2026-12-22: YP_LLM_KIMI=1 -> Kimi Code OAuth first (SiliconFlow out of credit); falls through on any failure.
+    if os.environ.get("YP_LLM_KIMI") == "1":
+        try:
+            _tok = _kimi_fresh_token()
+            _body = json.dumps({
+                "model": "kimi-for-coding",
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPTS[prompt_class] + (' HARD RULES: never use std::fs or any filesystem construct; no new file I/O; in-memory only.' if prompt_class == "rust_patch" else "")},
+                    {"role": "user", "content": payload},
+                ],
+                "max_tokens": MAX_TOKENS[prompt_class],
+                "temperature": 1,
+            }).encode()
+            _req = urllib.request.Request(
+                "https://api.kimi.com/coding/v1/chat/completions", data=_body,
+                headers={"Content-Type": "application/json", "Authorization": "Bearer " + _tok})
+            _t0 = time.monotonic()
+            with urllib.request.urlopen(_req, timeout=240) as _resp:
+                _data = json.loads(_resp.read().decode())
+            _content = _data["choices"][0]["message"]["content"]
+            try:
+                _log_usage(prompt_class, "kimi-for-coding", "kimi", _data.get("usage") or {}, time.monotonic() - _t0)
+            except Exception:
+                pass
+            return _content
+        except Exception as _e:
+            try:
+                import urllib.error as _ue
+                _rb = _e.read().decode()[:300] if isinstance(_e, _ue.HTTPError) else ""
+            except Exception:
+                _rb = ""
+            print(f"[KIMI-FAIL] {_e} | body={_rb}", flush=True)
+            logger.info(f"[KIMI] consult failed ({_e}) — falling through to SiliconFlow/OpenRouter/local")
     day_used = _day_tokens()
     used = _month_tokens()
     _sf_cap_reason = None

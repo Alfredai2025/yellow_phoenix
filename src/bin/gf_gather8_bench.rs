@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 // gf_gather8_bench.rs — GLASSFOOT Stage A G0 (REGISTRY_GLASSFOOT_20261021):

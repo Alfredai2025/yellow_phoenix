@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 // rq2_edgebytes.rs — BLOCK 7 (P40 edge-bound pruning): build a YPFL v5 graph

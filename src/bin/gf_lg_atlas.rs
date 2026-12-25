@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 //
 // gf_lg_atlas.rs — LEECH-GOLAY CELL, STAGE L2: THE SYNDROME ATLAS

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // adaptive_ef_bench.rs — P20: ADAPTIVE EF PER ZONE (steal A, 2026-10-05 museum
 // entry, built 2026-10-12). Binary HNSW, SIFT-1M ITQ-512.
 //

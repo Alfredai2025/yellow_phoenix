@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // rq2_tcoloc.rs — build YPT2 transposed layer-0 coloc blocks for the 2-bit
 // RaBitQ NEON batch kernel (layer 1, spec §3, 2026-10-15). Fork of
 // pq_tcoloc.rs with the variable-block format:

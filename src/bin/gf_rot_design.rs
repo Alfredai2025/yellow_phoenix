@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // gf_rot_design.rs — THE ROTATION PROGRAM (protocol gf-rot-v1): write the
 // two candidate rotations as f32 row-major 128x128 files for the numpy pack
 // stage:

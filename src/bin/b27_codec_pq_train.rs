@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 // b27_codec_pq_train.rs — CODEC DUEL 1.5b (b27, REGISTRY_CODEC_20261020):

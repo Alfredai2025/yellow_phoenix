@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // rq2_ypt5.rs — MOAT STAGE M2: YPT3 fused per-node records VERSION 2 (2026-10-20).
 //
 // Extends the BLOCK 9 v1 record (rq2_ypt3.rs) with per-lane admission

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // crown_bench.rs — P11 validation CLI for the payload-free crown core.
 // Usage: crown_bench <pack_dir> [nq] [guard_expect] [m] [w] [comp_expect]
 //   guard_expect: flat full-pool codec recall, hard-exits unless +/- 0.001;

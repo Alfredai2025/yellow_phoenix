@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 //
 // gf_a3_build.rs — TRACK A A3 (2026-10-25): offline builder of the LANDMARK

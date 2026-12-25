@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 
 //! wiring_registry_crypto.rs — checksums, AES-256-GCM encryption, and HMAC-SHA-256.

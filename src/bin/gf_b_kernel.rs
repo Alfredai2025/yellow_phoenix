@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Marc John Sawyer
 //
 // gf_b_kernel.rs — TRACK B B-phase-2 GATE B2: the K1 int-gather batch kernel

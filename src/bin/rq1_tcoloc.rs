@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // rq1_tcoloc.rs — BUILDER BLOCK 23 (D2, 2026-10-18): build YPT1 transposed
 // layer-0 coloc blocks for the 48B 1-bit RaBitQ batch kernel (rq1_batch32).
 // Fork of rq2_tcoloc.rs with the 48B-row format:

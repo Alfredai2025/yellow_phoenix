@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // gf_lg_signs.rs — LEECH-GOLAY STAGE L3 (protocol gf-lg-v3; pre-reg LOCKED
 // ~/yp_ann/MEASUREMENT_LEDGER.md ~13:20x 2026-10-26): THE GOLAY-CODED SIGN
 // PACK — the encoder + the syndrome-correction tables for the 1-bit-class

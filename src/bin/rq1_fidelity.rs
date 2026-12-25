@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // rq1_fidelity.rs — BUILDER BLOCK 23 (D2): 1-bit YPT1 batch-kernel fidelity
 // check. For random corpus nodes laid out as a synthetic 1536B block (32
 // lanes = the same node repeated), compares rq1_batch32's dot against the
